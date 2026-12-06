@@ -290,10 +290,12 @@ import Testing
             """)
     }
 
-    @Test func formatPortPowerErrorDescribesBothFailures() {
+    @Test func formatPortPowerErrorDescribesEveryFailure() {
         #expect(formatPortPowerError(.notSwitchable) == "port: no switchable port; nothing was changed")
         #expect(formatPortPowerError(.requestFailed(kIOReturnNotResponding))
             == "port: the hub refused the request (IOReturn 0xe00002ed)")
+        #expect(formatPortPowerError(.notConfirmed)
+            == "port: the hub accepted the request but does not report the port on")
     }
 
     @Test func rememberedPortRoundTripsWithoutTheRegistryEntry() {

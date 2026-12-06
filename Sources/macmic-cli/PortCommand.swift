@@ -87,6 +87,8 @@ func formatPortPowerError(_ error: MicPortPowerError) -> String {
         return "port: no switchable port; nothing was changed"
     case let .requestFailed(code):
         return String(format: "port: the hub refused the request (IOReturn 0x%08x)", UInt32(bitPattern: code))
+    case .notConfirmed:
+        return "port: the hub accepted the request but does not report the port on"
     }
 }
 

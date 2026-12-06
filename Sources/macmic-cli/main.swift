@@ -236,19 +236,26 @@ case "port":
     }
     let port = IOKitMicPortPower(remembered: loadRememberedPort(from: .standard))
     var failure: String?
+    // The saved port follows `port.remembered`: written once a cut
+    // succeeded, removed once the hub confirmed a power-on. `status` writes
+    // nothing.
     if case let .setPowered(powered) = portCommand {
-        // Saved before the mic leaves the bus; `status` writes nothing.
-        if !powered, let found = port.search().port {
-            saveRememberedPort(found, to: .standard)
-        }
         do {
             try port.setPowered(powered)
-            if powered {
+            if let cut = port.remembered {
+                saveRememberedPort(cut, to: .standard)
+            } else {
                 forgetRememberedPort(in: .standard)
             }
             waitForRegistry(port, powered: powered)
-            if port.isPowered != powered {
-                failure = "port: the hub does not report the port \(powered ? "on" : "off")"
+            if !powered {
+                if port.isPowered != false {
+                    failure = "port: the hub does not report the port off"
+                }
+            } else if case .found = port.search() {
+                // The mic is back on the bus.
+            } else {
+                failure = "port: the port is on, but the microphone did not return within 3 s"
             }
         } catch let error as MicPortPowerError {
             failure = formatPortPowerError(error)

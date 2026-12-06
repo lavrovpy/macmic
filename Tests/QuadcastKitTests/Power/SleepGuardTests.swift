@@ -125,7 +125,8 @@ import Testing
         #expect(fixture.port.reads == reads)
     }
 
-    @Test func fullWakeWithThePortAlreadyPoweredStopsCheckingWithoutWriting() {
+    @Test func fullWakeSwitchesACutPortOnOnceEvenIfMacOSAlreadyDid() {
+        // The one write is what lets the port forget the port it cut.
         let fixture = Fixture()
         fixture.power.simulateWillSleep()
 
@@ -133,7 +134,36 @@ import Testing
         fixture.power.simulateFullWake()
         fixture.tick()
 
-        #expect(fixture.port.writes == [false])
+        #expect(fixture.port.writes == [false, true])
+        #expect(fixture.scheduler.pendingCount == 0)
+    }
+
+    @Test func fullWakeWithoutACutLeavesAPoweredPortAlone() {
+        let fixture = Fixture()
+        fixture.port.isSwitchable = false
+        fixture.power.simulateWillSleep()
+        fixture.port.isSwitchable = true
+
+        fixture.power.simulateFullWake()
+        fixture.tick()
+
+        #expect(fixture.port.writes.isEmpty)
+        #expect(fixture.scheduler.pendingCount == 0)
+    }
+
+    @Test func aRefusedConfirmationOfAnAlreadyPoweredPortIsRetried() {
+        let fixture = Fixture()
+        fixture.power.simulateWillSleep()
+        fixture.port.powered = true
+        fixture.port.persistentWriteError = .notConfirmed
+        fixture.power.simulateFullWake()
+        fixture.tick()
+        #expect(fixture.scheduler.pendingCount == 1)
+
+        fixture.port.persistentWriteError = nil
+        fixture.tick()
+
+        #expect(fixture.port.writes == [false, true])
         #expect(fixture.scheduler.pendingCount == 0)
     }
 

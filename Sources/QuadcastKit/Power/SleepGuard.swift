@@ -85,14 +85,14 @@ public final class SleepGuard {
 
     private func systemWillSleep() {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard isEnabled else { return }
+        guard isEnabled, isListening else { return }
         stopChecking()
         cutPower()
     }
 
     private func systemHasPoweredOn() {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard isEnabled else { return }
+        guard isEnabled, isListening else { return }
         stopChecking()
         fullWakeChecks = 0
         check = scheduler.scheduleRepeating(every: Self.checkInterval) { [weak self] in
@@ -119,9 +119,11 @@ public final class SleepGuard {
 
     /// `false` while the port the guard cut is still off: the hub refused
     /// the request or could not be read (a dock re-enumerating after wake).
+    /// A cut port that macOS has already powered again is still switched
+    /// on once: the port forgets a port it switched off only at a power-on.
     private func restoreForFullWake() -> Bool {
         switch port.isPowered {
-        case true?: return true
+        case true?: return !didCutPower || (try? port.setPowered(true)) != nil
         case false?: return (try? port.setPowered(true)) != nil
         case nil: return !didCutPower
         }
