@@ -108,8 +108,8 @@ public enum MicPortObstacle: Equatable, Sendable {
 public enum MicPortSearch: Equatable, Sendable {
     /// The mic is on the bus behind this port, alone.
     case found(MicPort)
-    /// The mic is not on the bus; this is the port it was last found
-    /// behind, and nothing else has appeared there.
+    /// The mic is not on the bus; this is the port the caller switched off
+    /// while the mic was behind it, and nothing else has appeared there.
     case remembered(MicPort)
     case unavailable(MicPortObstacle)
 
@@ -186,8 +186,8 @@ public enum MicPortLocator {
     /// The first `bcdUSB` a USB 3 hub's high-speed half reports.
     static let firstUSB3CapableVersion = 0x0210
 
-    /// `remembered` is the previous search's `port`. Once the mic's port is
-    /// off the mic is gone from `nodes`, so the remembered port stands in
+    /// `remembered` is the port the caller switched off. Once the mic's port
+    /// is off the mic is gone from `nodes`, so the remembered port stands in
     /// for it for as long as its hub is still there and the port is empty.
     public static func locate(in nodes: [USBDeviceNode], remembered: MicPort? = nil) -> MicPortSearch {
         let microphones = nodes.filter(isMicrophone)
