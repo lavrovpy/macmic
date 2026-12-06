@@ -22,9 +22,15 @@ public protocol MicPortPower: AnyObject {
     var isPowered: Bool? { get }
 
     /// Throws `MicPortPowerError.notSwitchable` without touching anything
-    /// when no switchable port is known. Switching on returns only once the
-    /// hub reports the port powered.
+    /// when no switchable port is known. Switching off records the port it
+    /// cut; while one is recorded, `isPowered` and switching on are about
+    /// that port, wherever the mic is now. Switching on returns only once
+    /// the hub reports the port powered, and then drops the record.
     func setPowered(_ powered: Bool) throws
+
+    /// Drops the record of a port switched off without powering it; the
+    /// next read or write is about wherever the mic is found.
+    func forgetSwitchedOffPort()
 }
 
 public enum MicPortPowerError: Error, Equatable {

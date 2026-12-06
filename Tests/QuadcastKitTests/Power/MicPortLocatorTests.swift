@@ -288,6 +288,16 @@ import Testing
         #expect(MicPortLocator.locate(in: Self.dock, remembered: Self.dockPort) == .found(Self.dockPort))
     }
 
+    @Test func refreshedFindsTheHubAgainWhateverIsBelowThePort() {
+        var nodes = Self.dock
+        let index = nodes.firstIndex { $0.entryID == Self.dockHubID }!
+        nodes[index].entryID = 99
+        var expected = Self.dockPort
+        expected.hubEntryID = 99
+        #expect(MicPortLocator.refreshed(Self.dockPort, in: nodes) == expected)
+        #expect(MicPortLocator.refreshed(Self.dockPort, in: nodes.filter { $0.entryID != 99 }) == nil)
+    }
+
     @Test func aSearchNeverForgetsASwitchedOffPort() {
         var moved = Self.dockPort
         moved.hubEntryID = 99

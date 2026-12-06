@@ -26,6 +26,12 @@ final class MockMicPortPower: MicPortPower {
     private(set) var reads = 0
     /// Thrown by every `setPowered` until set back to `nil`.
     var persistentWriteError: MicPortPowerError?
+    /// `forgetSwitchedOffPort` calls.
+    private(set) var forgets = 0
+
+    func forgetSwitchedOffPort() {
+        forgets += 1
+    }
 
     var isPowered: Bool? {
         reads += 1

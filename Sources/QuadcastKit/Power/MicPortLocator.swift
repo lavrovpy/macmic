@@ -268,15 +268,23 @@ public enum MicPortLocator {
         return nodes.filter { hub.port(toward: USBLocation($0.locationID)) == port.port }
     }
 
+    /// `port` under its hub's current registry entry, found by location and
+    /// ids; `nil` while that hub is not in `nodes`. Says nothing about what
+    /// is below the port, so it may only aim a read or a power-on.
+    public static func refreshed(_ port: MicPort, in nodes: [USBDeviceNode]) -> MicPort? {
+        guard let hub = nodes.first(where: {
+            $0.locationID == port.hubLocationID
+                && $0.vendorID == port.hubVendorID && $0.productID == port.hubProductID
+        }) else { return nil }
+        var port = port
+        port.hubEntryID = hub.entryID
+        return port
+    }
+
     private static func revalidated(_ remembered: MicPort?, in nodes: [USBDeviceNode]) -> MicPort? {
-        guard var port = remembered,
-              let hub = nodes.first(where: {
-                  $0.locationID == port.hubLocationID
-                      && $0.vendorID == port.hubVendorID && $0.productID == port.hubProductID
-              }),
+        guard let remembered, let port = refreshed(remembered, in: nodes),
               devices(below: port, in: nodes).isEmpty
         else { return nil }
-        port.hubEntryID = hub.entryID
         return port
     }
 

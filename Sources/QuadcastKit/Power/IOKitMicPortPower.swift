@@ -25,8 +25,8 @@ public final class IOKitMicPortPower: MicPortPower {
     private static let portPowerFeature: UInt16 = 8
 
     /// The port this object last switched off, until a power-on the hub
-    /// confirms. The mic leaves the registry once its port is off, so this
-    /// is the only way back to it.
+    /// confirms or `forgetSwitchedOffPort()`. The mic leaves the registry
+    /// once its port is off, so this is the only way back to it.
     ///
     /// Warning: remember only a port that was switched off, and forget it
     /// at the confirmed power-on even though the mic needs about 0.6 s to
@@ -51,12 +51,16 @@ public final class IOKitMicPortPower: MicPortPower {
     }
 
     public var isPowered: Bool? {
-        guard let port = search().port else { return nil }
+        guard let port = recordedOrSearchedPort() else { return nil }
         return Self.readPower(port)
     }
 
+    /// A cut goes only where the locator allows it now; a read or a
+    /// power-on goes to the port that was cut, which is the one owed power
+    /// even if the mic has since moved to another port.
     public func setPowered(_ powered: Bool) throws {
-        guard let port = search().port else { throw MicPortPowerError.notSwitchable }
+        let target = powered ? recordedOrSearchedPort() : search().port
+        guard let port = target else { throw MicPortPowerError.notSwitchable }
         // Hub class requests to a port: SetPortFeature (3) / ClearPortFeature (1).
         let result = MacMicUSBControlRequest(
             port.hubEntryID, 0x23, powered ? 3 : 1, Self.portPowerFeature, UInt16(port.port),
@@ -69,6 +73,21 @@ public final class IOKitMicPortPower: MicPortPower {
         }
         guard Self.readPower(port) == true else { throw MicPortPowerError.notConfirmed }
         remembered = nil
+    }
+
+    public func forgetSwitchedOffPort() {
+        remembered = nil
+    }
+
+    /// The recorded port under its hub's current registry entry (`nil`
+    /// while that hub is gone), else the search's port.
+    private func recordedOrSearchedPort() -> MicPort? {
+        guard let recorded = remembered else { return search().port }
+        guard let nodes = Self.readNodes(), let port = MicPortLocator.refreshed(recorded, in: nodes) else {
+            return nil
+        }
+        remembered = port
+        return port
     }
 
     /// Reads the tree and updates `remembered`.
