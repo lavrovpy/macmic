@@ -11,12 +11,13 @@ import QuadcastKit
 import SwiftUI
 
 /// The status item's pull-down menu: connection status, the enable toggle,
-/// a mode submenu, the mic mute toggle, and the entry point to the main
-/// window. Deliberately a plain menu rather than a popover so the app has
-/// exactly one window.
+/// a mode submenu, the mic mute toggle, the sleep power-off toggle, and the
+/// entry point to the main window. Deliberately a plain menu rather than a
+/// popover so the app has exactly one window.
 struct MenuBarMenu: View {
     @ObservedObject var lighting: Lighting
     @ObservedObject var audio: AudioControls
+    @ObservedObject var sleepGuard: SleepGuardSetting
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -43,6 +44,16 @@ struct MenuBarMenu: View {
         // doesn't exist.
         Toggle("Mute Microphone", isOn: $audio.isMicMuted)
             .disabled(!audio.micControlsEnabled)
+
+        // Warning: keep the toggle visible while unavailable. Availability
+        // is only refreshed on mic presence, and the guard acts on the live
+        // USB tree, so a hidden toggle could leave a working guard with no
+        // way to turn it off.
+        Toggle("Power Off Microphone During Sleep", isOn: $sleepGuard.isEnabled)
+        if !sleepGuard.isAvailable {
+            Text(SleepGuardSetting.unavailableText)
+            Text(SleepGuardSetting.unavailableHint)
+        }
 
         Divider()
 

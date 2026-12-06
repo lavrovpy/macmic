@@ -12,7 +12,8 @@ A native macOS menu bar app for HyperX microphones that use the QuadCast S light
 - **RGB lighting** — **Solid** color (preset swatches, RGB sliders, hex input), **Rainbow Cycle**, and multi-color **Blink**, with speed and brightness controls. Settings persist across launches (each mode remembers its own colors and speed) and recover automatically on USB hotplug and sleep/wake.
 - **Audio controls** — Microphone gain & mute and headphone-monitoring volume & mute, backed by Core Audio and kept in live sync with the mic's physical gain knob and System Settings → Sound.
 - **Test Microphone** — Hear the mic live through your Mac's current output (AirPods, headphones, speakers) with an input level meter, or record up to 30 seconds in memory and play it back without plugging headphones into the mic itself. *(Use headphones for live pass-through to avoid speaker feedback.)*
-- **Menu bar app** — Lives in the menu bar with no Dock icon (shows a slashed mic while muted), quick toggles for lighting, mode, and mute, and a single window (`⌘,`) for full Lighting and Audio controls.
+- **Quiet sleep** — Stops the mic from waking a sleeping Mac by switching off the hub port it is plugged into for as long as the Mac sleeps. See [Sleep](#sleep).
+- **Menu bar app** — Lives in the menu bar with no Dock icon (shows a slashed mic while muted), quick toggles for lighting, mode, mute, and sleep power-off, and a single window (`⌘,`) for full Lighting and Audio controls.
 
 ## Supported devices
 
@@ -27,6 +28,16 @@ A native macOS menu bar app for HyperX microphones that use the QuadCast S light
 Audio controls and Test Microphone work on an HP model only if Core Audio reports a ModelUID with one of these IDs; no HP audio ID other than `0294` is known.
 
 The **QuadCast 2S** (`03F0:02B5`) is not supported: it uses a different 108-LED protocol.
+
+## Sleep
+
+When a Mac sleeps with the QuadCast S plugged into a dock or hub, the mic drops off USB and reconnects a few seconds later. macOS treats that reconnect as a reason to wake, so the Mac wakes, goes back to sleep, and is woken again, all night.
+
+**Power Off Microphone During Sleep** in the menu bar menu (on by default) prevents this. MacMic switches off the hub port the mic is plugged into when the Mac goes to sleep, keeps it off through the short screen-off wakes macOS does on its own, and switches it back on when you wake the Mac. The mic's lighting and audio return a moment later.
+
+It needs the mic plugged into a hub or dock that can switch its ports off one at a time, with nothing else connected through that port and no hub between it and the mic other than the mic's own. A port on the Mac itself can't be switched off, and neither can a hub that only switches all its ports together; the menu then shows "Can't power off the microphone during sleep" below the toggle. MacMic has to be running for this to work. `macmic-cli port status` shows which hub and port were found and, if the port can't be switched, why.
+
+Developed and measured with one Kingston QuadCast S behind one USB-C dock (VIA Labs hubs); other hubs and docks are untested.
 
 ## Install & Build
 
@@ -72,12 +83,16 @@ swift run macmic-cli audio gain 40              # set mic gain, 0-100 (also: aud
 swift run macmic-cli audio monitor 30           # set monitoring volume, 0-100 (also: audio monitor-mute on|off)
 swift run macmic-cli audio test --seconds 10    # live pass-through + level meter
 swift run macmic-cli audio test --record 3      # record 3 s of the mic, play it back, and exit
+swift run macmic-cli port status                # the hub port that feeds the mic, whether it can be switched, its power
+swift run macmic-cli port off                   # switch that port off: the mic leaves USB until "port on"
+swift run macmic-cli port on                    # switch the port "port off" saved back on
 ```
 
 ## How It Works
 
 - **Lighting (`IOUSBHost`)** — The mic has no onboard color memory; stopping the stream returns it to its default rainbow. `FrameStreamer` sends precomputed 64-byte header + RGB data packets every 55 ms. Because macOS's `IOHIDManager` cannot reach the mic's `0xFF0B` vendor usage page, `IOUSBHostTransport` seizes the USB device and sends raw `SET_REPORT` control transfers directly to the mic's lighting USB function (see [Supported devices](#supported-devices)).
 - **Audio (`CoreAudio` HAL)** — Gain, mute, and headphone monitoring are standard USB Audio properties, observed live and tracked independently of the lighting transport. The mic's Core Audio devices are matched by the USB IDs in their ModelUID against the same list; a model may expose one device for both directions or two (the Kingston QuadCast S has separate 2-channel input and output devices on `0x171d`).
+- **Sleep (`IOKit` power + USB hub requests)** — `SleepGuard` listens for system sleep and every wake, including the screen-off "dark" wakes that `NSWorkspace` does not report, and sends standard USB hub requests (set/clear port power) to the hub above the mic. It only ever switches a port whose whole subtree is the mic.
 - **Test Microphone (`AVAudioEngine`)** — On macOS, `AVAudioEngine`'s input and output share a single HAL unit, so MacMic builds a private aggregate device pairing the mic's input with the system default output (rebuilding automatically when the output changes) and taps the input in memory for metering and clip recording.
 
 For module architecture, conventions, and full hardware notes, see [`CLAUDE.md`](CLAUDE.md).

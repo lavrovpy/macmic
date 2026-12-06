@@ -14,8 +14,8 @@ import Testing
 @testable import QuadcastKit
 
 /// How `AppState` composes its concerns: the audio control's lifecycle,
-/// sleep/wake fan-out, teardown, and the independence of the lighting and
-/// audio hotplug lifecycles. Each concern's own behaviour is tested against
+/// sleep/wake fan-out, teardown, the independence of the lighting and
+/// audio hotplug lifecycles, and the sleep guard's wiring and setting. Each concern's own behaviour is tested against
 /// its own fixture.
 @Suite @MainActor struct AppStateTests {
     private static let speakers = MicrophoneTestPhase.running(outputDeviceName: "MacBook Pro Speakers")
@@ -70,6 +70,7 @@ import Testing
         #expect(fixture.engine.isRunning)
         #expect(fixture.audioControl.isOpen)
         #expect(fixture.transport.isOpen)
+        #expect(fixture.powerSource.isOpen)
 
         fixture.releaseState()
 
@@ -77,6 +78,7 @@ import Testing
         #expect(fixture.engine.calls.suffix(2) == [.stop, .discardClip])
         #expect(fixture.audioControl.isOpen == false)
         #expect(fixture.transport.isOpen == false)
+        #expect(fixture.powerSource.isOpen == false)
         let attempts = fixture.transport.sendAttempts
         fixture.scheduler.advance(by: FrameStreamer.defaultInterval * 3)
         #expect(fixture.transport.sendAttempts == attempts)
@@ -144,5 +146,110 @@ import Testing
         #expect(fixture.state.lighting.settings.brightness == 0.5)
         #expect(fixture.state.audio.snapshot == .sample)
         #expect(fixture.audioControl.writes.isEmpty)
+    }
+
+    // MARK: Sleep guard
+
+    @Test func systemSleepAndWakeReachTheSleepGuard() {
+        let fixture = AppStateFixture()
+        #expect(fixture.state.sleepGuard.isEnabled)
+
+        fixture.powerSource.simulateWillSleep()
+        #expect(fixture.micPort.writes == [false])
+
+        fixture.micPort.powered = true
+        fixture.powerSource.simulateDarkWake()
+        fixture.scheduler.advance(by: SleepGuard.checkInterval)
+        #expect(fixture.micPort.writes == [false, false])
+
+        fixture.powerSource.simulateFullWake()
+        fixture.scheduler.advance(by: SleepGuard.checkInterval)
+        #expect(fixture.micPort.writes == [false, false, true])
+    }
+
+    @Test func workspaceSleepNotificationsDoNotMoveThePort() {
+        let fixture = AppStateFixture()
+
+        fixture.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        fixture.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        fixture.scheduler.advance(by: SleepGuard.checkInterval * 3)
+
+        #expect(fixture.micPort.reads == 0)
+        #expect(fixture.micPort.writes.isEmpty)
+    }
+
+    @Test func sleepGuardSettingIsWrittenOnlyOnceChangedAndSurvivesRelaunch() {
+        let fixture = AppStateFixture()
+        #expect(fixture.persisted[SleepGuardSetting.key] == nil)
+
+        fixture.state.sleepGuard.isEnabled = false
+        #expect(fixture.persisted[SleepGuardSetting.key] as? Bool == false)
+        fixture.powerSource.simulateWillSleep()
+        #expect(fixture.micPort.writes.isEmpty)
+
+        fixture.relaunch()
+
+        #expect(fixture.state.sleepGuard.isEnabled == false)
+        fixture.powerSource.simulateWillSleep()
+        fixture.powerSource.simulateDarkWake()
+        fixture.scheduler.advance(by: SleepGuard.checkInterval * 3)
+        #expect(fixture.micPort.reads == 0)
+        #expect(fixture.micPort.writes.isEmpty)
+
+        fixture.state.sleepGuard.isEnabled = true
+        #expect(fixture.persisted[SleepGuardSetting.key] as? Bool == true)
+        fixture.powerSource.simulateWillSleep()
+        #expect(fixture.micPort.writes == [false])
+    }
+
+    @Test func turningTheSleepGuardOffRestoresAPortItHadCut() {
+        let fixture = AppStateFixture()
+        fixture.powerSource.simulateWillSleep()
+        fixture.powerSource.simulateDarkWake()
+
+        fixture.state.sleepGuard.isEnabled = false
+
+        #expect(fixture.micPort.writes == [false, true])
+    }
+
+    @Test func quittingRestoresAPortTheSleepGuardHadCut() {
+        let fixture = AppStateFixture()
+        fixture.powerSource.simulateWillSleep()
+        fixture.powerSource.simulateDarkWake()
+
+        fixture.notificationCenter.post(name: NSApplication.willTerminateNotification, object: nil)
+
+        #expect(fixture.micPort.writes == [false, true])
+        #expect(fixture.powerSource.isOpen == false)
+        fixture.releaseState()
+        #expect(fixture.micPort.writes == [false, true])
+    }
+
+    @Test func aSleepGuardThatCannotHearSleepIsUnavailable() {
+        let powerSource = MockSystemPowerSource()
+        powerSource.openError = .registrationFailed
+        let fixture = AppStateFixture(powerSource: powerSource)
+        #expect(fixture.state.sleepGuard.isAvailable == false)
+    }
+
+    @Test func sleepGuardAvailabilityFollowsMicPresence() {
+        let micPort = MockMicPortPower()
+        micPort.isSwitchable = false
+        let fixture = AppStateFixture(micPort: micPort)
+        let setting = fixture.state.sleepGuard
+        #expect(setting.isAvailable == false)
+
+        micPort.isSwitchable = true
+        #expect(setting.isAvailable == false)
+        fixture.transport.simulateUnplug()
+        #expect(setting.isAvailable)
+
+        micPort.isSwitchable = false
+        fixture.transport.simulateConnect()
+        #expect(setting.isAvailable == false)
+
+        micPort.isSwitchable = true
+        fixture.audioControl.simulateDeviceRemoved()
+        #expect(setting.isAvailable)
     }
 }

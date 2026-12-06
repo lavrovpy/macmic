@@ -83,7 +83,7 @@ struct MacMicApp: App {
         // The MenuBarExtra must stay the first scene: SwiftUI auto-opens the
         // first window-type scene at launch, and a menu bar app must not.
         MenuBarExtra {
-            MenuBarMenu(lighting: app.lighting, audio: app.audio)
+            MenuBarMenu(lighting: app.lighting, audio: app.audio, sleepGuard: app.sleepGuard)
         } label: {
             MenuBarLabel(audio: app.audio)
         }
