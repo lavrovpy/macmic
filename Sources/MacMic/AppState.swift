@@ -13,25 +13,31 @@ import Foundation
 import QuadcastKit
 
 /// Composition root: builds one object per concern, opens the shared audio
-/// control, fans out sleep/wake. Publishes nothing; views observe the
-/// concern they render. Main thread only.
+/// control, fans out sleep/wake and mic presence. Publishes nothing; views
+/// observe the concern they render. Main thread only.
 final class AppState: ObservableObject {
     let lighting: Lighting
     let audio: AudioControls
     let microphoneTest: MicrophoneTest
+    let sleepGuard: SleepGuardSetting
 
     private let audioControl: AudioDeviceControl
     private let notificationCenter: NotificationCenter
     private var observerTokens: [NSObjectProtocol] = []
+    private var presenceObservers: Set<AnyCancellable> = []
 
     /// Ports are required so a test can't build real hardware adapters by
     /// accident. The session factory receives this `AppState`'s own
     /// control, so the session can never observe a different one.
-    /// `notificationCenter` is the source of sleep/wake notifications.
+    /// `notificationCenter` is the source of the sleep/wake notifications
+    /// lighting and the microphone test follow; the sleep guard needs
+    /// `powerSource`, which also reports dark wakes.
     init(
         transport: HIDTransport,
         audioControl: AudioDeviceControl,
         makeMicrophoneTestSession: (AudioDeviceControl) -> MicrophoneTestSession,
+        micPort: MicPortPower,
+        powerSource: SystemPowerSource,
         defaults: UserDefaults,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         scheduler: QuadcastKit.Scheduler = DispatchScheduler()
@@ -39,6 +45,10 @@ final class AppState: ObservableObject {
         lighting = Lighting(transport: transport, defaults: defaults, scheduler: scheduler)
         audio = AudioControls(control: audioControl)
         microphoneTest = MicrophoneTest(session: makeMicrophoneTestSession(audioControl))
+        sleepGuard = SleepGuardSetting(
+            sleepGuard: SleepGuard(port: micPort, powerSource: powerSource, scheduler: scheduler),
+            defaults: defaults
+        )
         self.audioControl = audioControl
         self.notificationCenter = notificationCenter
 
@@ -48,6 +58,16 @@ final class AppState: ObservableObject {
         observerTokens.append(notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
         ) { [weak self] _ in self?.handleDidWake() })
+
+        // Lighting and audio are separate USB functions, so either can be
+        // the first sign that the mic moved to another port.
+        let sleepGuard = sleepGuard
+        lighting.$isDevicePresent.removeDuplicates().dropFirst()
+            .sink { _ in sleepGuard.microphonePresenceDidChange() }
+            .store(in: &presenceObservers)
+        audio.$snapshot.map(\.isAvailable).removeDuplicates().dropFirst()
+            .sink { _ in sleepGuard.microphonePresenceDidChange() }
+            .store(in: &presenceObservers)
 
         // Warning: open last. There is no replay on registration and a mock
         // delivers inside open(), so an observer added here that doesn't seed
@@ -63,6 +83,8 @@ final class AppState: ObservableObject {
             transport: IOUSBHostTransport(),
             audioControl: CoreAudioDeviceControl(),
             makeMicrophoneTestSession: MicrophoneTestSession.init(audioControl:),
+            micPort: IOKitMicPortPower(),
+            powerSource: IOKitSystemPowerSource(),
             defaults: .standard
         )
     }
