@@ -6,6 +6,7 @@
 // the Free Software Foundation, version 2 of the License ONLY.
 // See LICENSE for the full license text.
 
+import Foundation
 import IOKit
 import Testing
 @testable import macmic_cli
@@ -219,5 +220,98 @@ import Testing
     @Test func formatProbeResultMarksUncataloguedFunctionsAndBlankStrings() {
         let result = USBProbeResult(vendorID: 0x03f0, productID: 0x02b5, productName: "  ", ioReturn: kIOReturnError)
         #expect(formatProbeResult(result).hasPrefix("  03f0:02b5  unknown  (no product string)  "))
+    }
+
+    // MARK: port
+
+    private static let dockPort = MicPort(
+        hubEntryID: 0x1002ef43f, hubLocationID: 0x0212_0000, hubVendorID: 0x2109, hubProductID: 0x2817, port: 4
+    )
+
+    @Test func parsePortCommandAcceptsExactlyStatusOffAndOn() {
+        #expect(parsePortCommand(["status"]) == .status)
+        #expect(parsePortCommand(["off"]) == .setPowered(false))
+        #expect(parsePortCommand(["on"]) == .setPowered(true))
+    }
+
+    @Test func parsePortCommandRejectsEverythingElse() {
+        #expect(parsePortCommand([]) == nil)
+        #expect(parsePortCommand(["toggle"]) == nil)
+        #expect(parsePortCommand(["power", "off"]) == nil)
+        #expect(parsePortCommand(["off", "4"]) == nil)
+        #expect(parsePortCommand(["status", "now"]) == nil)
+    }
+
+    @Test func formatPortStatusShowsTheHubThePortAndItsPower() {
+        #expect(formatPortStatus(.found(Self.dockPort), isPowered: true) == """
+            hub: 2109:2817 at 0x02120000, port 4
+            switchable: yes
+            power: on
+            """)
+    }
+
+    @Test func formatPortStatusMarksARememberedPort() {
+        #expect(formatPortStatus(.remembered(Self.dockPort), isPowered: false) == """
+            hub: 2109:2817 at 0x02120000, port 4 (remembered: the microphone is not on the bus)
+            switchable: yes
+            power: off
+            """)
+        #expect(formatPortStatus(.remembered(Self.dockPort), isPowered: nil).hasSuffix("power: unknown"))
+    }
+
+    @Test func formatPortStatusSaysWhyAPortIsNotSwitchable() {
+        #expect(formatPortStatus(.unavailable(.microphoneNotFound), isPowered: nil) == """
+            hub: none found
+            switchable: no (no HyperX microphone on the USB bus)
+            power: unknown
+            """)
+        #expect(formatPortStatus(.unavailable(.noSwitchableHub), isPowered: nil) == """
+            hub: none found
+            switchable: no (no hub between the Mac and the microphone can switch a single port off)
+            power: unknown
+            """)
+        #expect(formatPortStatus(.unavailable(.microphonesOnDifferentPorts), isPowered: nil)
+            .contains("switchable: no (HyperX microphones sit behind different ports)"))
+    }
+
+    @Test func formatPortStatusNamesThePortAndWhatElseItFeeds() {
+        let shared = MicPortObstacle.portIsShared(Self.dockPort, with: ["Keychron V1 (3434:0311)", "USB Storage (0bda:0316)"])
+        #expect(formatPortStatus(.unavailable(shared), isPowered: nil) == """
+            hub: 2109:2817 at 0x02120000, port 4
+            switchable: no (the port also feeds Keychron V1 (3434:0311), USB Storage (0bda:0316))
+            power: unknown
+            """)
+
+        let usb3 = MicPortObstacle.usb3HubBelowPort(Self.dockPort, hub: "USB2.1 Hub (2109:2813)")
+        #expect(formatPortStatus(.unavailable(usb3), isPowered: nil) == """
+            hub: 2109:2817 at 0x02120000, port 4
+            switchable: no (USB2.1 Hub (2109:2813) below the port may carry USB 3 devices that can't be seen from here)
+            power: unknown
+            """)
+    }
+
+    @Test func formatPortPowerErrorDescribesBothFailures() {
+        #expect(formatPortPowerError(.notSwitchable) == "port: no switchable port; nothing was changed")
+        #expect(formatPortPowerError(.requestFailed(kIOReturnNotResponding))
+            == "port: the hub refused the request (IOReturn 0xe00002ed)")
+    }
+
+    @Test func rememberedPortRoundTripsWithoutTheRegistryEntry() {
+        let testDefaults = TestDefaults()
+        #expect(loadRememberedPort(from: testDefaults.defaults) == nil)
+
+        saveRememberedPort(Self.dockPort, to: testDefaults.defaults)
+
+        var expected = Self.dockPort
+        expected.hubEntryID = 0
+        #expect(loadRememberedPort(from: testDefaults.defaults) == expected)
+    }
+
+    @Test func rememberedPortIgnoresAMalformedEntry() {
+        let testDefaults = TestDefaults()
+        testDefaults.defaults.set(["hubLocationID": 0x0212_0000, "port": 4], forKey: rememberedPortKey)
+        #expect(loadRememberedPort(from: testDefaults.defaults) == nil)
+        testDefaults.defaults.set("0x02120000:4", forKey: rememberedPortKey)
+        #expect(loadRememberedPort(from: testDefaults.defaults) == nil)
     }
 }

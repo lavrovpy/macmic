@@ -14,7 +14,15 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "QuadcastKit"
+            name: "CMacMicSupport",
+            linkerSettings: [
+                .linkedFramework("IOKit"),
+                .linkedFramework("CoreFoundation")
+            ]
+        ),
+        .target(
+            name: "QuadcastKit",
+            dependencies: ["CMacMicSupport"]
         ),
         .executableTarget(
             name: "MacMic",

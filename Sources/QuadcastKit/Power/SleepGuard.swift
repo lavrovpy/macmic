@@ -1,0 +1,134 @@
+// MacMic - Native macOS RGB control for HyperX QuadCast S
+// Copyright (C) 2026 Andrii Lavreniuk
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 2 of the License ONLY.
+// See LICENSE for the full license text.
+
+import Dispatch
+import Foundation
+
+/// Keeps the mic's hub port switched off for as long as the Mac is asleep
+/// or in a dark wake, so the mic can't wake it. Main thread only.
+///
+/// A sleeping Mac drops the QuadCast S off the bus; it reconnects 2-3 s
+/// later, and the hub's "device connected" wakes the Mac. Cutting the port
+/// once before sleep is not enough: macOS powers the port again at every
+/// wake, dark ones included, and sends no will-sleep for the sleep that
+/// ends a dark wake. So from each wake until a full wake is seen, the
+/// guard checks every `checkInterval` and cuts the port again while the
+/// wake is dark.
+public final class SleepGuard {
+    public static let checkInterval: TimeInterval = 1
+    /// How many checks of a full wake may try to bring the port back
+    /// before the guard gives up, so a hub that never answers can't keep
+    /// the check running while the Mac is in use.
+    public static let maxFullWakeChecks = 10
+
+    /// Disabling restores the port if the guard had cut it, and from then
+    /// on the port is neither read nor written. Enabling takes effect at
+    /// the next sleep or wake.
+    public var isEnabled: Bool {
+        didSet {
+            dispatchPrecondition(condition: .onQueue(.main))
+            guard isEnabled != oldValue, !isEnabled else { return }
+            stopChecking()
+            restorePower()
+        }
+    }
+
+    public var isPortSwitchable: Bool {
+        port.isSwitchable
+    }
+
+    private let port: MicPortPower
+    private let powerSource: SystemPowerSource
+    private let scheduler: Scheduler
+    private var didCutPower = false
+    private var check: ScheduledWork?
+    private var fullWakeChecks = 0
+
+    /// Takes over `powerSource`'s callbacks and opens it.
+    public init(
+        port: MicPortPower,
+        powerSource: SystemPowerSource,
+        scheduler: Scheduler = DispatchScheduler(),
+        isEnabled: Bool = true
+    ) {
+        self.port = port
+        self.powerSource = powerSource
+        self.scheduler = scheduler
+        self.isEnabled = isEnabled
+        powerSource.onWillSleep = { [weak self] in self?.systemWillSleep() }
+        powerSource.onHasPoweredOn = { [weak self] in self?.systemHasPoweredOn() }
+        try? powerSource.open()
+    }
+
+    deinit {
+        check?.cancel()
+        restorePower()
+        powerSource.close()
+    }
+
+    private func systemWillSleep() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard isEnabled else { return }
+        stopChecking()
+        cutPower()
+    }
+
+    private func systemHasPoweredOn() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard isEnabled else { return }
+        stopChecking()
+        fullWakeChecks = 0
+        check = scheduler.scheduleRepeating(every: Self.checkInterval) { [weak self] in
+            self?.checkPower()
+        }
+    }
+
+    private func checkPower() {
+        guard powerSource.isFullWake else {
+            fullWakeChecks = 0
+            if port.isPowered == true {
+                cutPower()
+            }
+            return
+        }
+        fullWakeChecks += 1
+        if restoreForFullWake() {
+            didCutPower = false
+            stopChecking()
+        } else if fullWakeChecks >= Self.maxFullWakeChecks {
+            stopChecking()
+        }
+    }
+
+    /// `false` while the port the guard cut is still off: the hub refused
+    /// the request or could not be read (a dock re-enumerating after wake).
+    private func restoreForFullWake() -> Bool {
+        switch port.isPowered {
+        case true?: return true
+        case false?: return (try? port.setPowered(true)) != nil
+        case nil: return !didCutPower
+        }
+    }
+
+    private func cutPower() {
+        if (try? port.setPowered(false)) != nil {
+            didCutPower = true
+        }
+    }
+
+    private func restorePower() {
+        guard didCutPower else { return }
+        didCutPower = false
+        try? port.setPowered(true)
+    }
+
+    private func stopChecking() {
+        check?.cancel()
+        check = nil
+    }
+}

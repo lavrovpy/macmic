@@ -1,0 +1,137 @@
+// MacMic - Native macOS RGB control for HyperX QuadCast S
+// Copyright (C) 2026 Andrii Lavreniuk
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 2 of the License ONLY.
+// See LICENSE for the full license text.
+
+import CMacMicSupport
+import Foundation
+import IOKit
+
+/// The production `MicPortPower`: reads the USB device tree from the
+/// IORegistry, lets `MicPortLocator` pick the port, and switches it with
+/// USB hub class requests sent through `MacMicUSBControlRequest`.
+///
+/// Every call searches again, so the safety rule in `MicPortLocator` is
+/// re-checked against the current tree before each power request. Hardware
+/// only; exercised through `macmic-cli port`.
+public final class IOKitMicPortPower: MicPortPower {
+    private static let requestTimeoutMS: UInt32 = 1000
+    private static let portPowerFeature: UInt16 = 8
+
+    /// The port of the last search that had one. The mic leaves the
+    /// registry once its port is off, so this is the only way back to it.
+    public private(set) var remembered: MicPort?
+
+    /// By registry entry ID: a descriptor never changes for the life of
+    /// its entry, and the will-sleep path should not wait on re-reading it.
+    private var hubCharacteristics: [UInt64: USBHubCharacteristics] = [:]
+
+    /// `remembered` seeds the search for a process that starts while the
+    /// mic's port is already off (`macmic-cli port on`).
+    public init(remembered: MicPort? = nil) {
+        self.remembered = remembered
+    }
+
+    public var isSwitchable: Bool {
+        search().port != nil
+    }
+
+    public var isPowered: Bool? {
+        guard let port = search().port else { return nil }
+        return Self.readPower(port)
+    }
+
+    public func setPowered(_ powered: Bool) throws {
+        guard let port = search().port else { throw MicPortPowerError.notSwitchable }
+        // Hub class requests to a port: SetPortFeature (3) / ClearPortFeature (1).
+        let result = MacMicUSBControlRequest(
+            port.hubEntryID, 0x23, powered ? 3 : 1, Self.portPowerFeature, UInt16(port.port),
+            nil, 0, Self.requestTimeoutMS, nil
+        )
+        guard result == kIOReturnSuccess else { throw MicPortPowerError.requestFailed(result) }
+    }
+
+    /// Reads the tree and updates `remembered`.
+    public func search() -> MicPortSearch {
+        var nodes = Self.readNodes()
+        let hubs = MicPortLocator.hubsAboveMicrophone(in: nodes)
+        hubCharacteristics = hubCharacteristics.filter { hubs.contains($0.key) }
+        for index in nodes.indices where hubs.contains(nodes[index].entryID) {
+            let entryID = nodes[index].entryID
+            if hubCharacteristics[entryID] == nil {
+                hubCharacteristics[entryID] = Self.readHubCharacteristics(entryID: entryID)
+            }
+            nodes[index].hub = hubCharacteristics[entryID]
+        }
+        let search = MicPortLocator.locate(in: nodes, remembered: remembered)
+        // Warning: keep the remembered port while the mic is merely absent.
+        // While the port powers up, the mic's own hub can be in the registry
+        // before its functions, and a dock may re-enumerate after a wake;
+        // forgetting the port in either window could leave it off with no
+        // way to find it again. The locator re-checks it against the tree
+        // on every search.
+        if search != .unavailable(.microphoneNotFound) {
+            remembered = search.port
+        }
+        return search
+    }
+
+    /// GetPortStatus: bit 8 of the little-endian `wPortStatus` is port power.
+    private static func readPower(_ port: MicPort) -> Bool? {
+        var status = [UInt8](repeating: 0, count: 4)
+        var transferred: UInt32 = 0
+        let result = MacMicUSBControlRequest(
+            port.hubEntryID, 0xA3, 0, 0, UInt16(port.port),
+            &status, UInt16(status.count), requestTimeoutMS, &transferred
+        )
+        guard result == kIOReturnSuccess, transferred == status.count else { return nil }
+        return status[1] & 0x01 != 0
+    }
+
+    private static func readHubCharacteristics(entryID: UInt64) -> USBHubCharacteristics? {
+        var descriptor = [UInt8](repeating: 0, count: 16)
+        var transferred: UInt32 = 0
+        let result = MacMicUSBControlRequest(
+            entryID, 0xA0, 6, 0x2900, 0,
+            &descriptor, UInt16(descriptor.count), requestTimeoutMS, &transferred
+        )
+        guard result == kIOReturnSuccess else { return nil }
+        return USBHubCharacteristics(descriptor: Array(descriptor.prefix(Int(transferred))))
+    }
+
+    /// Every USB device on every bus. A device without a `locationID`
+    /// can't be placed in the tree and is left out; one without ids gets 0,
+    /// which no catalogue entry matches, so it counts as a foreign device.
+    private static func readNodes() -> [USBDeviceNode] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(
+            kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator
+        ) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+
+        var nodes: [USBDeviceNode] = []
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            var entryID: UInt64 = 0
+            var unmanaged: Unmanaged<CFMutableDictionary>?
+            guard IORegistryEntryGetRegistryEntryID(service, &entryID) == KERN_SUCCESS,
+                  IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+                  let properties = unmanaged?.takeRetainedValue() as? [String: Any],
+                  let locationID = (properties["locationID"] as? NSNumber)?.uint32Value
+            else { continue }
+            func number(_ key: String) -> Int {
+                (properties[key] as? NSNumber)?.intValue ?? 0
+            }
+            nodes.append(USBDeviceNode(
+                entryID: entryID, locationID: locationID,
+                vendorID: number("idVendor"), productID: number("idProduct"),
+                deviceClass: number("bDeviceClass"), usbVersion: number("bcdUSB"),
+                name: properties["kUSBProductString"] as? String
+            ))
+        }
+        return nodes
+    }
+}

@@ -24,6 +24,9 @@ let usage = """
       macmic-cli audio monitor <0-100>
       macmic-cli audio monitor-mute on|off
       macmic-cli audio test [--seconds N]
+      macmic-cli port status
+      macmic-cli port off
+      macmic-cli port on
     """
 
 func fail(_ message: String) -> Never {
@@ -147,6 +150,20 @@ func runMicrophoneTest(control: CoreAudioDeviceControl, mode: MicrophoneTestRun.
     }
 }
 
+/// The registry follows a power change a moment later: the mic's nodes
+/// leave it after `off` and return about 0.6 s after `on`. Waits up to 3 s
+/// for the search to show that.
+func waitForRegistry(_ port: IOKitMicPortPower, powered: Bool) {
+    for _ in 0..<30 {
+        switch port.search() {
+        case .found where powered, .remembered where !powered:
+            return
+        default:
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else {
     print(usage)
@@ -212,6 +229,33 @@ case "audio":
     print(formatAudioStatus(snapshot))
     control.close()
     exit(snapshot.isAvailable ? 0 : 1)
+
+case "port":
+    guard let portCommand = parsePortCommand(rest) else {
+        fail(portUsage)
+    }
+    let port = IOKitMicPortPower(remembered: loadRememberedPort(from: .standard))
+    var failure: String?
+    if case let .setPowered(powered) = portCommand {
+        // Saved before the mic leaves the bus; `status` writes nothing.
+        if !powered, let found = port.search().port {
+            saveRememberedPort(found, to: .standard)
+        }
+        do {
+            try port.setPowered(powered)
+            waitForRegistry(port, powered: powered)
+        } catch let error as MicPortPowerError {
+            failure = formatPortPowerError(error)
+        } catch {
+            failure = "port: \(error)"
+        }
+    }
+    let search = port.search()
+    print(formatPortStatus(search, isPowered: port.isPowered))
+    if let failure {
+        fail(failure)
+    }
+    exit(search.port == nil ? 1 : 0)
 
 default:
     print(usage)
