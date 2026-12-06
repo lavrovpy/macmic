@@ -20,7 +20,10 @@ import Testing
         let scheduler = ManualScheduler()
         private(set) var sleepGuard: SleepGuard?
 
-        init(isEnabled: Bool = true) {
+        init(isEnabled: Bool = true, powerSourceFails: Bool = false) {
+            if powerSourceFails {
+                power.openError = .registrationFailed
+            }
             sleepGuard = SleepGuard(port: port, powerSource: power, scheduler: scheduler, isEnabled: isEnabled)
         }
 
@@ -192,8 +195,12 @@ import Testing
         fixture.tick()
         #expect(fixture.scheduler.pendingCount == 0)
 
-        // The cut is still owed: turning the guard off tries once more.
+        // The cut is still owed: turning the guard off tries once more, and
+        // a refused attempt keeps it owed for the next one.
+        fixture.sleepGuard?.isEnabled = false
+        #expect(fixture.port.writes == [false])
         fixture.port.persistentWriteError = nil
+        fixture.sleepGuard?.isEnabled = true
         fixture.sleepGuard?.isEnabled = false
         #expect(fixture.port.writes == [false, true])
     }
@@ -307,5 +314,47 @@ import Testing
         #expect(fixture.power.isOpen == false)
         fixture.tick(3)
         #expect(fixture.port.writes == [false, true])
+    }
+
+    @Test func shutDownRestoresPowerAndStopsTheGuardForGood() {
+        let fixture = Fixture()
+        fixture.power.simulateWillSleep()
+        fixture.power.simulateDarkWake()
+
+        fixture.sleepGuard?.shutDown()
+
+        #expect(fixture.port.writes == [false, true])
+        #expect(fixture.power.isOpen == false)
+        #expect(fixture.sleepGuard?.isAvailable == false)
+        fixture.tick(3)
+        fixture.power.simulateWillSleep()
+        fixture.release()
+        #expect(fixture.port.writes == [false, true])
+    }
+
+    @Test func releasingAfterARefusedShutDownRestoreTriesAgain() {
+        let fixture = Fixture()
+        fixture.power.simulateWillSleep()
+        fixture.port.persistentWriteError = .requestFailed(kIOReturnNotResponding)
+        fixture.sleepGuard?.shutDown()
+        #expect(fixture.port.writes == [false])
+
+        fixture.port.persistentWriteError = nil
+        fixture.release()
+
+        #expect(fixture.port.writes == [false, true])
+    }
+
+    // MARK: Availability
+
+    @Test func availableNeedsASwitchablePortAndAnOpenPowerSource() {
+        #expect(Fixture().sleepGuard?.isAvailable == true)
+
+        let unswitchable = Fixture()
+        unswitchable.port.isSwitchable = false
+        #expect(unswitchable.sleepGuard?.isAvailable == false)
+
+        let deaf = Fixture(powerSourceFails: true)
+        #expect(deaf.sleepGuard?.isAvailable == false)
     }
 }

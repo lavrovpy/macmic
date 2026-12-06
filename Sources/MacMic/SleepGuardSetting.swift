@@ -41,14 +41,14 @@ final class SleepGuardSetting: ObservableObject {
         self.sleepGuard = sleepGuard
         self.defaults = defaults
         isEnabled = defaults.object(forKey: Self.key) as? Bool ?? true
-        isAvailable = sleepGuard.isPortSwitchable
+        isAvailable = sleepGuard.isAvailable
         sleepGuard.isEnabled = isEnabled
     }
 
     /// Looks for the port again; call when the mic appears or disappears.
     func microphonePresenceDidChange() {
         dispatchPrecondition(condition: .onQueue(.main))
-        let available = sleepGuard.isPortSwitchable
+        let available = sleepGuard.isAvailable
         if isAvailable != available {
             isAvailable = available
         }

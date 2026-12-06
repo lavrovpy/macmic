@@ -314,4 +314,33 @@ import Testing
         testDefaults.defaults.set("0x02120000:4", forKey: rememberedPortKey)
         #expect(loadRememberedPort(from: testDefaults.defaults) == nil)
     }
+
+    @Test func rememberedPortRejectsAPortNumberNoHubHas() {
+        let testDefaults = TestDefaults()
+        for port in [-1, 0, 16] {
+            testDefaults.defaults.set(
+                ["hubLocationID": 0x0212_0000, "hubVendorID": 0x2109, "hubProductID": 0x2817, "port": port],
+                forKey: rememberedPortKey
+            )
+            #expect(loadRememberedPort(from: testDefaults.defaults) == nil)
+        }
+    }
+
+    @Test func forgettingTheRememberedPortRemovesIt() {
+        let testDefaults = TestDefaults()
+        saveRememberedPort(Self.dockPort, to: testDefaults.defaults)
+        forgetRememberedPort(in: testDefaults.defaults)
+        #expect(loadRememberedPort(from: testDefaults.defaults) == nil)
+    }
+
+    @Test func formatPortStatusExplainsAnExtraHubAndAnUnreadableTree() {
+        let extra = MicPortObstacle.extraHubBelowPort(Self.dockPort, hub: "USB Hub (1a40:0101)")
+        #expect(formatPortStatus(.unavailable(extra), isPowered: nil) == """
+            hub: 2109:2817 at 0x02120000, port 4
+            switchable: no (USB Hub (1a40:0101) between the port and the microphone may feed devices that don't show up on USB, such as chargers)
+            power: unknown
+            """)
+        #expect(formatPortStatus(.unavailable(.deviceTreeUnreadable), isPowered: nil)
+            .contains("switchable: no (a USB device could not be read, so the port's devices are unknown)"))
+    }
 }

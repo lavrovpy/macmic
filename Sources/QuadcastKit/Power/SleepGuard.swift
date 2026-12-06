@@ -38,13 +38,17 @@ public final class SleepGuard {
         }
     }
 
-    public var isPortSwitchable: Bool {
-        port.isSwitchable
+    /// Whether the guard can do its job now: a switchable port is known and
+    /// sleep and wake messages arrive.
+    public var isAvailable: Bool {
+        isListening && port.isSwitchable
     }
 
     private let port: MicPortPower
     private let powerSource: SystemPowerSource
     private let scheduler: Scheduler
+    private var isListening = false
+    /// Owed a restore: cleared only by a write that powered the port again.
     private var didCutPower = false
     private var check: ScheduledWork?
     private var fullWakeChecks = 0
@@ -62,13 +66,21 @@ public final class SleepGuard {
         self.isEnabled = isEnabled
         powerSource.onWillSleep = { [weak self] in self?.systemWillSleep() }
         powerSource.onHasPoweredOn = { [weak self] in self?.systemHasPoweredOn() }
-        try? powerSource.open()
+        isListening = (try? powerSource.open()) != nil
     }
 
     deinit {
-        check?.cancel()
+        shutDown()
+    }
+
+    /// Stops the guard for good: no more checks or messages, and a port it
+    /// cut is powered again. Call it before the process exits, since an
+    /// app's objects are not deinitialized at termination.
+    public func shutDown() {
+        stopChecking()
         restorePower()
         powerSource.close()
+        isListening = false
     }
 
     private func systemWillSleep() {
@@ -122,9 +134,8 @@ public final class SleepGuard {
     }
 
     private func restorePower() {
-        guard didCutPower else { return }
+        guard didCutPower, (try? port.setPowered(true)) != nil else { return }
         didCutPower = false
-        try? port.setPowered(true)
     }
 
     private func stopChecking() {
