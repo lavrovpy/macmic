@@ -73,6 +73,10 @@ func formatPortObstacle(_ obstacle: MicPortObstacle) -> String {
         return "the port also feeds " + others.joined(separator: ", ")
     case let .usb3HubBelowPort(_, hub):
         return "\(hub) below the port may carry USB 3 devices that can't be seen from here"
+    case let .extraHubBelowPort(_, hub):
+        return "\(hub) between the port and the microphone may feed devices that don't show up on USB, such as chargers"
+    case .deviceTreeUnreadable:
+        return "a USB device could not be read, so the port's devices are unknown"
     }
 }
 
@@ -92,14 +96,14 @@ private func formatPort(_ port: MicPort) -> String {
 
 private func obstaclePort(_ obstacle: MicPortObstacle) -> MicPort? {
     switch obstacle {
-    case let .portIsShared(port, _), let .usb3HubBelowPort(port, _): return port
-    case .microphoneNotFound, .noSwitchableHub, .microphonesOnDifferentPorts: return nil
+    case let .portIsShared(port, _), let .usb3HubBelowPort(port, _), let .extraHubBelowPort(port, _): return port
+    case .microphoneNotFound, .noSwitchableHub, .microphonesOnDifferentPorts, .deviceTreeUnreadable: return nil
     }
 }
 
-/// Where `port off` leaves the port it switched. It takes the mic off the
-/// bus, so the `port on` that follows, a new process, has nothing else to
-/// find the port by.
+/// Where `port off` leaves the port it switched, until a `port on` powers
+/// it again. `port off` takes the mic off the bus, so the `port on` that
+/// follows, a new process, has nothing else to find the port by.
 let rememberedPortKey = "dev.alavreniuk.macmic.cli.micPort"
 
 func saveRememberedPort(_ port: MicPort, to defaults: UserDefaults) {
@@ -117,7 +121,11 @@ func loadRememberedPort(from defaults: UserDefaults) -> MicPort? {
     guard let stored = defaults.dictionary(forKey: rememberedPortKey) as? [String: Int],
           let location = stored["hubLocationID"].flatMap(UInt32.init(exactly:)),
           let vendorID = stored["hubVendorID"], let productID = stored["hubProductID"],
-          let port = stored["port"]
+          let port = stored["port"], (1...15).contains(port)
     else { return nil }
     return MicPort(hubEntryID: 0, hubLocationID: location, hubVendorID: vendorID, hubProductID: productID, port: port)
+}
+
+func forgetRememberedPort(in defaults: UserDefaults) {
+    defaults.removeObject(forKey: rememberedPortKey)
 }

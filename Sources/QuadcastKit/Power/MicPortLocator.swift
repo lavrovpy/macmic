@@ -95,6 +95,14 @@ public enum MicPortObstacle: Equatable, Sendable {
     /// A hub between the port and the mic may carry USB 3 devices, which
     /// enumerate under a separate hub and so can't be seen below the port.
     case usb3HubBelowPort(MicPort, hub: String)
+    /// More than one hub sits between the port and the mic's functions.
+    /// The mic brings its own; another one may feed chargers or lamps that
+    /// draw power without enumerating, which no tree can show. `hub` is
+    /// the one nearest the port.
+    case extraHubBelowPort(MicPort, hub: String)
+    /// A USB device's registry entry could not be read, so the tree may
+    /// be missing a device below the port.
+    case deviceTreeUnreadable
 }
 
 public enum MicPortSearch: Equatable, Sendable {
@@ -110,6 +118,19 @@ public enum MicPortSearch: Equatable, Sendable {
         switch self {
         case let .found(port), let .remembered(port): return port
         case .unavailable: return nil
+        }
+    }
+
+    /// The port a caller that switched `previous` off should go on
+    /// remembering after this search. It is kept while the mic is merely
+    /// absent or the tree couldn't be read, and dropped once the mic is on
+    /// the bus anywhere: a mic seen with its port powered left nothing to
+    /// remember.
+    public func remembering(_ previous: MicPort?) -> MicPort? {
+        switch self {
+        case let .remembered(port): return port
+        case .unavailable(.microphoneNotFound), .unavailable(.deviceTreeUnreadable): return previous
+        case .found, .unavailable: return nil
         }
     }
 }
@@ -152,9 +173,9 @@ struct USBLocation: Equatable {
 /// Decides which hub port may be switched to take the mic off the bus.
 ///
 /// Safety rule: the answer is only ever a port whose whole subtree is the
-/// mic — catalogued USB functions and the USB 2 hubs that lead to them.
-/// Anything else below the port makes it unavailable, because cutting the
-/// port's power would cut that device too.
+/// mic — catalogued USB functions and at most one USB 2 hub (the mic's own)
+/// above them. Anything else below the port makes it unavailable, because
+/// cutting the port's power would cut that device too.
 public enum MicPortLocator {
     static let hubDeviceClass = 9
     /// The first `bcdUSB` a USB 3 hub's high-speed half reports.
@@ -183,6 +204,7 @@ public enum MicPortLocator {
         guard let port = located else { return .unavailable(.microphoneNotFound) }
 
         var others: [String] = []
+        var hubsToMicrophone: [USBDeviceNode] = []
         for node in devices(below: port, in: nodes) where !isMicrophone(node) {
             guard leadsToMicrophone(node, among: microphones) else {
                 others.append(describe(node))
@@ -191,8 +213,14 @@ public enum MicPortLocator {
             if node.usbVersion >= firstUSB3CapableVersion {
                 return .unavailable(.usb3HubBelowPort(port, hub: describe(node)))
             }
+            hubsToMicrophone.append(node)
         }
-        return others.isEmpty ? .found(port) : .unavailable(.portIsShared(port, with: others))
+        guard others.isEmpty else { return .unavailable(.portIsShared(port, with: others)) }
+        if hubsToMicrophone.count > 1,
+           let nearest = hubsToMicrophone.min(by: { USBLocation($0.locationID).depth < USBLocation($1.locationID).depth }) {
+            return .unavailable(.extraHubBelowPort(port, hub: describe(nearest)))
+        }
+        return .found(port)
     }
 
     /// The hubs whose `USBDeviceNode.hub` `locate` reads: every hub above a

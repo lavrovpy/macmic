@@ -219,6 +219,24 @@ import Testing
         #expect(MicPortLocator.locate(in: nodes) == .unavailable(.usb3HubBelowPort(port, hub: "USB Hub (2109:2813)")))
     }
 
+    @Test func aSecondHubBetweenThePortAndTheMicMakesItUnavailable() {
+        // An external USB 2 hub with the mic behind it: a charger on one of
+        // its other ports would not show up, so the port above it is out.
+        let nodes = [
+            Self.hub(0x0110_0000, id: 1, ports: 4, perPort: true),
+            Self.hub(0x0113_0000, id: 2, 0x1a40, 0x0101, ports: 4, perPort: false),
+            Self.hub(0x0113_2000, id: 3, 0x214b, 0x7250, ports: 4, perPort: false),
+            Self.microphone(0x0113_2100, id: 4),
+            Self.microphone(0x0113_2400, id: 5, 0x171d)
+        ]
+        let port = MicPort(hubEntryID: 1, hubLocationID: 0x0110_0000, hubVendorID: 0x05e3, hubProductID: 0x0608, port: 3)
+        #expect(MicPortLocator.locate(in: nodes) == .unavailable(.extraHubBelowPort(port, hub: "USB Hub (1a40:0101)")))
+    }
+
+    @Test func theMicsOwnHubAloneBelowThePortIsAllowed() {
+        #expect(MicPortLocator.locate(in: Self.dock) == .found(Self.dockPort))
+    }
+
     @Test func theSwitchedHubItselfMayBeAUSB3Hub() {
         let nodes = [
             Self.hub(0x0110_0000, id: 1, ports: 4, perPort: true, usb: 0x0210),
@@ -268,6 +286,18 @@ import Testing
         let moved = Self.dock.filter { ![30, 31, 32].contains($0.entryID) } + [Self.microphone(0x0130_0000, id: 70)]
         #expect(MicPortLocator.locate(in: moved, remembered: Self.dockPort) == .unavailable(.noSwitchableHub))
         #expect(MicPortLocator.locate(in: Self.dock, remembered: Self.dockPort) == .found(Self.dockPort))
+    }
+
+    @Test func aSwitchedOffPortIsRememberedOnlyWhileTheMicIsAbsent() {
+        let other = MicPort(hubEntryID: 7, hubLocationID: 0x0110_0000, hubVendorID: 1, hubProductID: 2, port: 1)
+        #expect(MicPortSearch.remembered(other).remembering(Self.dockPort) == other)
+        #expect(MicPortSearch.unavailable(.microphoneNotFound).remembering(Self.dockPort) == Self.dockPort)
+        #expect(MicPortSearch.unavailable(.deviceTreeUnreadable).remembering(Self.dockPort) == Self.dockPort)
+        // The mic on the bus, with its port powered: nothing is owed.
+        #expect(MicPortSearch.found(Self.dockPort).remembering(Self.dockPort) == nil)
+        #expect(MicPortSearch.unavailable(.noSwitchableHub).remembering(Self.dockPort) == nil)
+        #expect(MicPortSearch.unavailable(.portIsShared(Self.dockPort, with: ["x"])).remembering(Self.dockPort) == nil)
+        #expect(MicPortSearch.unavailable(.microphoneNotFound).remembering(nil) == nil)
     }
 
     // MARK: Hub descriptor

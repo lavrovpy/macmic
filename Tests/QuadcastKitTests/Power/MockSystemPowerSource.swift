@@ -17,8 +17,13 @@ final class MockSystemPowerSource: SystemPowerSource {
     var onHasPoweredOn: (() -> Void)?
     var isFullWake = true
     private(set) var isOpen = false
+    /// When set, `open()` throws it and stays closed.
+    var openError: SystemPowerSourceError?
 
     func open() throws {
+        if let openError {
+            throw openError
+        }
         isOpen = true
     }
 

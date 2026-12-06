@@ -18,11 +18,20 @@ import IOKit
 /// re-checked against the current tree before each power request. Hardware
 /// only; exercised through `macmic-cli port`.
 public final class IOKitMicPortPower: MicPortPower {
-    private static let requestTimeoutMS: UInt32 = 1000
+    /// Requests run on the main thread (will-sleep must finish the cut
+    /// before the system is let go); a hub answers in milliseconds, and
+    /// every caller retries a request that times out.
+    private static let requestTimeoutMS: UInt32 = 250
     private static let portPowerFeature: UInt16 = 8
 
-    /// The port of the last search that had one. The mic leaves the
-    /// registry once its port is off, so this is the only way back to it.
+    /// The port this object last switched off, until it is switched on or
+    /// the mic shows up on the bus. The mic leaves the registry once its
+    /// port is off, so this is the only way back to it.
+    ///
+    /// Warning: remember only a port that was switched off. A port the mic
+    /// was merely unplugged from may hold a charger or a USB 3-only device,
+    /// neither of which the tree shows, so the locator would take it for
+    /// empty and the guard would cut it.
     public private(set) var remembered: MicPort?
 
     /// By registry entry ID: a descriptor never changes for the life of
@@ -52,11 +61,12 @@ public final class IOKitMicPortPower: MicPortPower {
             nil, 0, Self.requestTimeoutMS, nil
         )
         guard result == kIOReturnSuccess else { throw MicPortPowerError.requestFailed(result) }
+        remembered = powered ? nil : port
     }
 
     /// Reads the tree and updates `remembered`.
     public func search() -> MicPortSearch {
-        var nodes = Self.readNodes()
+        guard var nodes = Self.readNodes() else { return .unavailable(.deviceTreeUnreadable) }
         let hubs = MicPortLocator.hubsAboveMicrophone(in: nodes)
         hubCharacteristics = hubCharacteristics.filter { hubs.contains($0.key) }
         for index in nodes.indices where hubs.contains(nodes[index].entryID) {
@@ -67,15 +77,11 @@ public final class IOKitMicPortPower: MicPortPower {
             nodes[index].hub = hubCharacteristics[entryID]
         }
         let search = MicPortLocator.locate(in: nodes, remembered: remembered)
-        // Warning: keep the remembered port while the mic is merely absent.
-        // While the port powers up, the mic's own hub can be in the registry
-        // before its functions, and a dock may re-enumerate after a wake;
-        // forgetting the port in either window could leave it off with no
-        // way to find it again. The locator re-checks it against the tree
-        // on every search.
-        if search != .unavailable(.microphoneNotFound) {
-            remembered = search.port
-        }
+        // Kept while the mic is merely absent: while the port powers up, the
+        // mic's own hub can be in the registry before its functions, and a
+        // dock may re-enumerate after a wake; forgetting the port in either
+        // window could leave it off with no way to find it again.
+        remembered = search.remembering(remembered)
         return search
     }
 
@@ -102,14 +108,15 @@ public final class IOKitMicPortPower: MicPortPower {
         return USBHubCharacteristics(descriptor: Array(descriptor.prefix(Int(transferred))))
     }
 
-    /// Every USB device on every bus. A device without a `locationID`
-    /// can't be placed in the tree and is left out; one without ids gets 0,
-    /// which no catalogue entry matches, so it counts as a foreign device.
-    private static func readNodes() -> [USBDeviceNode] {
+    /// Every USB device on every bus, or `nil` when any of them can't be
+    /// read: a device left out of the tree could be the one below the port.
+    /// One without ids gets 0, which no catalogue entry matches, so it
+    /// counts as a foreign device.
+    private static func readNodes() -> [USBDeviceNode]? {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(
             kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator
-        ) == KERN_SUCCESS else { return [] }
+        ) == KERN_SUCCESS else { return nil }
         defer { IOObjectRelease(iterator) }
 
         var nodes: [USBDeviceNode] = []
@@ -121,7 +128,7 @@ public final class IOKitMicPortPower: MicPortPower {
                   IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
                   let properties = unmanaged?.takeRetainedValue() as? [String: Any],
                   let locationID = (properties["locationID"] as? NSNumber)?.uint32Value
-            else { continue }
+            else { return nil }
             func number(_ key: String) -> Int {
                 (properties[key] as? NSNumber)?.intValue ?? 0
             }

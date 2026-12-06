@@ -243,7 +243,13 @@ case "port":
         }
         do {
             try port.setPowered(powered)
+            if powered {
+                forgetRememberedPort(in: .standard)
+            }
             waitForRegistry(port, powered: powered)
+            if port.isPowered != powered {
+                failure = "port: the hub does not report the port \(powered ? "on" : "off")"
+            }
         } catch let error as MicPortPowerError {
             failure = formatPortPowerError(error)
         } catch {
