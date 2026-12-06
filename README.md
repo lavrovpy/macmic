@@ -35,7 +35,7 @@ When a Mac sleeps with the QuadCast S plugged into a dock or hub, the mic drops 
 
 **Power Off Microphone During Sleep** in the menu bar menu (on by default) prevents this. MacMic switches off the hub port the mic is plugged into when the Mac goes to sleep, keeps it off through the short screen-off wakes macOS does on its own, and switches it back on when you wake the Mac. The mic's lighting and audio return a moment later.
 
-It needs the mic plugged into a hub or dock that can switch its ports off one at a time, with nothing else connected through that port, not even through another hub in between. A port on the Mac itself can't be switched off, and neither can a hub that only switches all its ports together; the menu then shows "Can't power off the microphone during sleep" below the toggle. MacMic has to be running for this to work. `macmic-cli port status` shows which hub and port were found and, if the port can't be switched, why.
+It needs the mic plugged into a hub or dock that can switch its ports off one at a time, with nothing else connected through that port and no hub between it and the mic other than the mic's own. A port on the Mac itself can't be switched off, and neither can a hub that only switches all its ports together; the menu then shows "Can't power off the microphone during sleep" below the toggle. MacMic has to be running for this to work. `macmic-cli port status` shows which hub and port were found and, if the port can't be switched, why.
 
 Developed and measured with one Kingston QuadCast S behind one USB-C dock (VIA Labs hubs); other hubs and docks are untested.
 
@@ -85,6 +85,7 @@ swift run macmic-cli audio test --seconds 10    # live pass-through + level mete
 swift run macmic-cli audio test --record 3      # record 3 s of the mic, play it back, and exit
 swift run macmic-cli port status                # the hub port that feeds the mic, whether it can be switched, its power
 swift run macmic-cli port off                   # switch that port off: the mic leaves USB until "port on"
+swift run macmic-cli port on                    # switch the port "port off" saved back on
 ```
 
 ## How It Works
