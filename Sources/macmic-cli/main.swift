@@ -24,6 +24,9 @@ let usage = """
       macmic-cli audio monitor <0-100>
       macmic-cli audio monitor-mute on|off
       macmic-cli audio test [--seconds N]
+      macmic-cli port status
+      macmic-cli port off
+      macmic-cli port on
     """
 
 func fail(_ message: String) -> Never {
@@ -147,6 +150,20 @@ func runMicrophoneTest(control: CoreAudioDeviceControl, mode: MicrophoneTestRun.
     }
 }
 
+/// The registry follows a power change a moment later: the mic's nodes
+/// leave it after `off` and return about 0.6 s after `on`. Waits up to 3 s
+/// for the search to show that.
+func waitForRegistry(_ port: IOKitMicPortPower, powered: Bool) {
+    for _ in 0..<30 {
+        switch port.search() {
+        case .found where powered, .remembered where !powered:
+            return
+        default:
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else {
     print(usage)
@@ -212,6 +229,46 @@ case "audio":
     print(formatAudioStatus(snapshot))
     control.close()
     exit(snapshot.isAvailable ? 0 : 1)
+
+case "port":
+    guard let portCommand = parsePortCommand(rest) else {
+        fail(portUsage)
+    }
+    let port = IOKitMicPortPower(remembered: loadRememberedPort(from: .standard))
+    var failure: String?
+    // The saved port follows `port.remembered`: written once a cut
+    // succeeded, removed once the hub confirmed a power-on. `status` writes
+    // nothing.
+    if case let .setPowered(powered) = portCommand {
+        do {
+            try port.setPowered(powered)
+            if let cut = port.remembered {
+                saveRememberedPort(cut, to: .standard)
+            } else {
+                forgetRememberedPort(in: .standard)
+            }
+            waitForRegistry(port, powered: powered)
+            if !powered {
+                if port.isPowered != false {
+                    failure = "port: the hub does not report the port off"
+                }
+            } else if case .found = port.search() {
+                // The mic is back on the bus.
+            } else {
+                failure = "port: the port is on, but the microphone did not return within 3 s"
+            }
+        } catch let error as MicPortPowerError {
+            failure = formatPortPowerError(error)
+        } catch {
+            failure = "port: \(error)"
+        }
+    }
+    let search = port.search()
+    print(formatPortStatus(search, isPowered: port.isPowered))
+    if let failure {
+        fail(failure)
+    }
+    exit(search.port == nil ? 1 : 0)
 
 default:
     print(usage)
