@@ -40,12 +40,14 @@ final class AppStateFixture {
         transport: MockHIDTransport = MockHIDTransport(),
         audioControl: MockAudioDeviceControl = MockAudioDeviceControl(),
         engine: ScriptedMicrophoneEngine = ScriptedMicrophoneEngine(),
-        micPort: MockMicPortPower = MockMicPortPower()
+        micPort: MockMicPortPower = MockMicPortPower(),
+        powerSource: MockSystemPowerSource = MockSystemPowerSource()
     ) {
         self.transport = transport
         self.audioControl = audioControl
         self.engine = engine
         self.micPort = micPort
+        self.powerSource = powerSource
         current = launch()
     }
 
@@ -79,6 +81,7 @@ final class AppStateFixture {
             powerSource: powerSource,
             defaults: testDefaults.defaults,
             notificationCenter: notificationCenter,
+            appNotificationCenter: notificationCenter,
             scheduler: scheduler
         )
     }

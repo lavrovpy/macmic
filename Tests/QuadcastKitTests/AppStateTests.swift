@@ -212,6 +212,26 @@ import Testing
         #expect(fixture.micPort.writes == [false, true])
     }
 
+    @Test func quittingRestoresAPortTheSleepGuardHadCut() {
+        let fixture = AppStateFixture()
+        fixture.powerSource.simulateWillSleep()
+        fixture.powerSource.simulateDarkWake()
+
+        fixture.notificationCenter.post(name: NSApplication.willTerminateNotification, object: nil)
+
+        #expect(fixture.micPort.writes == [false, true])
+        #expect(fixture.powerSource.isOpen == false)
+        fixture.releaseState()
+        #expect(fixture.micPort.writes == [false, true])
+    }
+
+    @Test func aSleepGuardThatCannotHearSleepIsUnavailable() {
+        let powerSource = MockSystemPowerSource()
+        powerSource.openError = .registrationFailed
+        let fixture = AppStateFixture(powerSource: powerSource)
+        #expect(fixture.state.sleepGuard.isAvailable == false)
+    }
+
     @Test func sleepGuardAvailabilityFollowsMicPresence() {
         let micPort = MockMicPortPower()
         micPort.isSwitchable = false

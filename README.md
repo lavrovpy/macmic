@@ -35,7 +35,7 @@ When a Mac sleeps with the QuadCast S plugged into a dock or hub, the mic drops 
 
 **Power Off Microphone During Sleep** in the menu bar menu (on by default) prevents this. MacMic switches off the hub port the mic is plugged into when the Mac goes to sleep, keeps it off through the short screen-off wakes macOS does on its own, and switches it back on when you wake the Mac. The mic's lighting and audio return a moment later.
 
-It needs the mic plugged into a hub or dock that can switch its ports off one at a time, with nothing else connected through that port. A port on the Mac itself can't be switched off, and neither can a hub that only switches all its ports together; the menu then shows "Can't power off the microphone during sleep" instead of the toggle. MacMic has to be running for this to work. `macmic-cli port status` shows which hub and port were found and, if the port can't be switched, why.
+It needs the mic plugged into a hub or dock that can switch its ports off one at a time, with nothing else connected through that port, not even through another hub in between. A port on the Mac itself can't be switched off, and neither can a hub that only switches all its ports together; the menu then shows "Can't power off the microphone during sleep" below the toggle. MacMic has to be running for this to work. `macmic-cli port status` shows which hub and port were found and, if the port can't be switched, why.
 
 Developed and measured with one Kingston QuadCast S behind one USB-C dock (VIA Labs hubs); other hubs and docks are untested.
 

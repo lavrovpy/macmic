@@ -30,8 +30,9 @@ final class SleepGuardSetting: ObservableObject {
         }
     }
 
-    /// A hub port that feeds only the mic is known. Views show
-    /// `unavailableText` instead of the switch while it is not.
+    /// A hub port that feeds only the mic is known and the guard hears
+    /// sleep and wake. Views add `unavailableText` below the switch while
+    /// it is not.
     @Published private(set) var isAvailable: Bool
 
     private let sleepGuard: SleepGuard
@@ -52,5 +53,11 @@ final class SleepGuardSetting: ObservableObject {
         if isAvailable != available {
             isAvailable = available
         }
+    }
+
+    /// Powers a port the guard cut again before the app exits.
+    func applicationWillTerminate() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        sleepGuard.shutDown()
     }
 }

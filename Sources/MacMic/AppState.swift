@@ -23,7 +23,9 @@ final class AppState: ObservableObject {
 
     private let audioControl: AudioDeviceControl
     private let notificationCenter: NotificationCenter
+    private let appNotificationCenter: NotificationCenter
     private var observerTokens: [NSObjectProtocol] = []
+    private var terminationToken: NSObjectProtocol?
     private var presenceObservers: Set<AnyCancellable> = []
 
     /// Ports are required so a test can't build real hardware adapters by
@@ -31,7 +33,8 @@ final class AppState: ObservableObject {
     /// control, so the session can never observe a different one.
     /// `notificationCenter` is the source of the sleep/wake notifications
     /// lighting and the microphone test follow; the sleep guard needs
-    /// `powerSource`, which also reports dark wakes.
+    /// `powerSource`, which also reports dark wakes. `appNotificationCenter`
+    /// carries `NSApplication.willTerminateNotification`.
     init(
         transport: HIDTransport,
         audioControl: AudioDeviceControl,
@@ -40,6 +43,7 @@ final class AppState: ObservableObject {
         powerSource: SystemPowerSource,
         defaults: UserDefaults,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        appNotificationCenter: NotificationCenter = .default,
         scheduler: QuadcastKit.Scheduler = DispatchScheduler()
     ) {
         lighting = Lighting(transport: transport, defaults: defaults, scheduler: scheduler)
@@ -51,6 +55,13 @@ final class AppState: ObservableObject {
         )
         self.audioControl = audioControl
         self.notificationCenter = notificationCenter
+        self.appNotificationCenter = appNotificationCenter
+
+        // `deinit` doesn't run when the app quits, and a port the guard cut
+        // would otherwise stay off until the next wake.
+        terminationToken = appNotificationCenter.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { [sleepGuard] _ in sleepGuard.applicationWillTerminate() }
 
         observerTokens.append(notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: nil
@@ -92,6 +103,9 @@ final class AppState: ObservableObject {
     deinit {
         for token in observerTokens {
             notificationCenter.removeObserver(token)
+        }
+        if let terminationToken {
+            appNotificationCenter.removeObserver(terminationToken)
         }
         audioControl.close()
     }

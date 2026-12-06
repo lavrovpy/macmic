@@ -45,9 +45,12 @@ struct MenuBarMenu: View {
         Toggle("Mute Microphone", isOn: $audio.isMicMuted)
             .disabled(!audio.micControlsEnabled)
 
-        if sleepGuard.isAvailable {
-            Toggle("Power Off Microphone During Sleep", isOn: $sleepGuard.isEnabled)
-        } else {
+        // Warning: keep the toggle visible while unavailable. Availability
+        // is only refreshed on mic presence, and the guard acts on the live
+        // USB tree, so a hidden toggle could leave a working guard with no
+        // way to turn it off.
+        Toggle("Power Off Microphone During Sleep", isOn: $sleepGuard.isEnabled)
+        if !sleepGuard.isAvailable {
             Text(SleepGuardSetting.unavailableText)
             Text(SleepGuardSetting.unavailableHint)
         }
