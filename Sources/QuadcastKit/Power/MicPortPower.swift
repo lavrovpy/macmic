@@ -22,11 +22,14 @@ public protocol MicPortPower: AnyObject {
     var isPowered: Bool? { get }
 
     /// Throws `MicPortPowerError.notSwitchable` without touching anything
-    /// when no switchable port is known.
+    /// when no switchable port is known. Switching on returns only once the
+    /// hub reports the port powered.
     func setPowered(_ powered: Bool) throws
 }
 
 public enum MicPortPowerError: Error, Equatable {
     case notSwitchable
     case requestFailed(IOReturn)
+    /// The hub accepted a power-on but doesn't report the port powered.
+    case notConfirmed
 }

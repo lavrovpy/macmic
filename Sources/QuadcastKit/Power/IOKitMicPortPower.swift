@@ -24,14 +24,16 @@ public final class IOKitMicPortPower: MicPortPower {
     private static let requestTimeoutMS: UInt32 = 250
     private static let portPowerFeature: UInt16 = 8
 
-    /// The port this object last switched off, until it is switched on or
-    /// the mic shows up on the bus. The mic leaves the registry once its
-    /// port is off, so this is the only way back to it.
+    /// The port this object last switched off, until a power-on the hub
+    /// confirms. The mic leaves the registry once its port is off, so this
+    /// is the only way back to it.
     ///
-    /// Warning: remember only a port that was switched off. A port the mic
-    /// was merely unplugged from may hold a charger or a USB 3-only device,
-    /// neither of which the tree shows, so the locator would take it for
-    /// empty and the guard would cut it.
+    /// Warning: remember only a port that was switched off, and forget it
+    /// at the confirmed power-on even though the mic needs about 0.6 s to
+    /// return (a cut in that window finds no port; the next check catches
+    /// it). A port kept longer may by then hold a charger or a USB 3-only
+    /// device, neither of which the tree shows, so the locator would take
+    /// it for empty and the guard would cut it.
     public private(set) var remembered: MicPort?
 
     /// By registry entry ID: a descriptor never changes for the life of
@@ -61,7 +63,12 @@ public final class IOKitMicPortPower: MicPortPower {
             nil, 0, Self.requestTimeoutMS, nil
         )
         guard result == kIOReturnSuccess else { throw MicPortPowerError.requestFailed(result) }
-        remembered = powered ? nil : port
+        guard powered else {
+            remembered = port
+            return
+        }
+        guard Self.readPower(port) == true else { throw MicPortPowerError.notConfirmed }
+        remembered = nil
     }
 
     /// Reads the tree and updates `remembered`.
@@ -77,10 +84,6 @@ public final class IOKitMicPortPower: MicPortPower {
             nodes[index].hub = hubCharacteristics[entryID]
         }
         let search = MicPortLocator.locate(in: nodes, remembered: remembered)
-        // Kept while the mic is merely absent: while the port powers up, the
-        // mic's own hub can be in the registry before its functions, and a
-        // dock may re-enumerate after a wake; forgetting the port in either
-        // window could leave it off with no way to find it again.
         remembered = search.remembering(remembered)
         return search
     }
@@ -139,6 +142,8 @@ public final class IOKitMicPortPower: MicPortPower {
                 name: properties["kUSBProductString"] as? String
             ))
         }
-        return nodes
+        // A registry change during the walk invalidates the iterator and
+        // ends it early; the list would then be missing devices.
+        return IOIteratorIsValid(iterator) != 0 ? nodes : nil
     }
 }

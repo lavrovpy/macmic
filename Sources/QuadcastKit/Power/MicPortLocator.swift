@@ -96,9 +96,9 @@ public enum MicPortObstacle: Equatable, Sendable {
     /// enumerate under a separate hub and so can't be seen below the port.
     case usb3HubBelowPort(MicPort, hub: String)
     /// More than one hub sits between the port and the mic's functions.
-    /// The mic brings its own; another one may feed chargers or lamps that
-    /// draw power without enumerating, which no tree can show. `hub` is
-    /// the one nearest the port.
+    /// The QuadCast S brings its own; another one may feed chargers or
+    /// lamps that draw power without enumerating, which no tree can show.
+    /// `hub` is the one nearest the port.
     case extraHubBelowPort(MicPort, hub: String)
     /// A USB device's registry entry could not be read, so the tree may
     /// be missing a device below the port.
@@ -121,17 +121,19 @@ public enum MicPortSearch: Equatable, Sendable {
         }
     }
 
-    /// The port a caller that switched `previous` off should go on
-    /// remembering after this search. It is kept while the mic is merely
-    /// absent or the tree couldn't be read, and dropped once the mic is on
-    /// the bus anywhere: a mic seen with its port powered left nothing to
-    /// remember.
+    /// The port a caller that switched `previous` off goes on remembering
+    /// after this search: `previous` itself, under the hub's current
+    /// registry entry when the search stood in for it.
+    ///
+    /// Warning: a search never forgets the port, only a power-on the hub
+    /// confirms does. Right after a cut the registry still lists the mic for
+    /// a moment, so a `.found` then would drop the only way back to a port
+    /// that is off.
     public func remembering(_ previous: MicPort?) -> MicPort? {
-        switch self {
-        case let .remembered(port): return port
-        case .unavailable(.microphoneNotFound), .unavailable(.deviceTreeUnreadable): return previous
-        case .found, .unavailable: return nil
+        if case let .remembered(port) = self {
+            return port
         }
+        return previous
     }
 }
 
@@ -173,9 +175,12 @@ struct USBLocation: Equatable {
 /// Decides which hub port may be switched to take the mic off the bus.
 ///
 /// Safety rule: the answer is only ever a port whose whole subtree is the
-/// mic — catalogued USB functions and at most one USB 2 hub (the mic's own)
-/// above them. Anything else below the port makes it unavailable, because
-/// cutting the port's power would cut that device too.
+/// mic — catalogued USB functions and at most one USB 2 hub above them,
+/// which on the Kingston QuadCast S is the mic's own. Anything else below
+/// the port makes it unavailable, because cutting the port's power would
+/// cut that device too. A tree can't tell the mic's own hub from an
+/// external one, so a mic without a hub of its own, behind one external
+/// hub, would pass; no catalogued model is known to lack one.
 public enum MicPortLocator {
     static let hubDeviceClass = 9
     /// The first `bcdUSB` a USB 3 hub's high-speed half reports.

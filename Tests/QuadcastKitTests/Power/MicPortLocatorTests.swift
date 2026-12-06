@@ -288,16 +288,16 @@ import Testing
         #expect(MicPortLocator.locate(in: Self.dock, remembered: Self.dockPort) == .found(Self.dockPort))
     }
 
-    @Test func aSwitchedOffPortIsRememberedOnlyWhileTheMicIsAbsent() {
-        let other = MicPort(hubEntryID: 7, hubLocationID: 0x0110_0000, hubVendorID: 1, hubProductID: 2, port: 1)
-        #expect(MicPortSearch.remembered(other).remembering(Self.dockPort) == other)
+    @Test func aSearchNeverForgetsASwitchedOffPort() {
+        var moved = Self.dockPort
+        moved.hubEntryID = 99
+        #expect(MicPortSearch.remembered(moved).remembering(Self.dockPort) == moved)
         #expect(MicPortSearch.unavailable(.microphoneNotFound).remembering(Self.dockPort) == Self.dockPort)
         #expect(MicPortSearch.unavailable(.deviceTreeUnreadable).remembering(Self.dockPort) == Self.dockPort)
-        // The mic on the bus, with its port powered: nothing is owed.
-        #expect(MicPortSearch.found(Self.dockPort).remembering(Self.dockPort) == nil)
-        #expect(MicPortSearch.unavailable(.noSwitchableHub).remembering(Self.dockPort) == nil)
-        #expect(MicPortSearch.unavailable(.portIsShared(Self.dockPort, with: ["x"])).remembering(Self.dockPort) == nil)
-        #expect(MicPortSearch.unavailable(.microphoneNotFound).remembering(nil) == nil)
+        // Right after a cut the registry still lists the mic for a moment.
+        #expect(MicPortSearch.found(Self.dockPort).remembering(Self.dockPort) == Self.dockPort)
+        #expect(MicPortSearch.unavailable(.noSwitchableHub).remembering(Self.dockPort) == Self.dockPort)
+        #expect(MicPortSearch.found(Self.dockPort).remembering(nil) == nil)
     }
 
     // MARK: Hub descriptor
