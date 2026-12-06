@@ -18,7 +18,9 @@ final class MockMicPortPower: MicPortPower {
     /// `nil` and writes throw `notSwitchable`.
     var isSwitchable = true
     /// The port's power as the hub reports it. Set directly to model macOS
-    /// powering the port again at a wake.
+    /// powering the port again at a wake. The mic is on the bus only while
+    /// this is `true`, so a cut while it is `false` throws `notSwitchable`,
+    /// as the real port does once the mic has left the registry.
     var powered = true
     /// Every successful `setPowered` argument, in order.
     private(set) var writes: [Bool] = []
@@ -40,6 +42,9 @@ final class MockMicPortPower: MicPortPower {
 
     func setPowered(_ powered: Bool) throws {
         guard isSwitchable else { throw MicPortPowerError.notSwitchable }
+        if !powered, !self.powered {
+            throw MicPortPowerError.notSwitchable
+        }
         if let persistentWriteError {
             throw persistentWriteError
         }

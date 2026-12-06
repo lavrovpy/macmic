@@ -13,8 +13,8 @@ import IOKit
 /// off takes the mic off the USB bus; switching it on brings it back
 /// (about 0.6 s on the QuadCast S). Main thread only.
 public protocol MicPortPower: AnyObject {
-    /// A port that may be switched is known: either the mic is plugged in
-    /// behind one, or it was and the port has stayed empty since.
+    /// A port that may be switched is known: the mic is plugged in behind
+    /// one, or this object switched one off and it has stayed empty since.
     var isSwitchable: Bool { get }
 
     /// Whether the port is powered; `nil` when no switchable port is known
@@ -22,10 +22,11 @@ public protocol MicPortPower: AnyObject {
     var isPowered: Bool? { get }
 
     /// Throws `MicPortPowerError.notSwitchable` without touching anything
-    /// when no switchable port is known. Switching off records the port it
-    /// cut; while one is recorded, `isPowered` and switching on are about
-    /// that port, wherever the mic is now. Switching on returns only once
-    /// the hub reports the port powered, and then drops the record.
+    /// when there is no port to act on. Switching off acts only on a port
+    /// the mic is on the bus behind right now, and records it; while one is
+    /// recorded, `isPowered` and switching on are about that port, wherever
+    /// the mic is now. Switching on returns only once the hub reports the
+    /// port powered, and then drops the record.
     func setPowered(_ powered: Bool) throws
 
     /// Drops the record of a port switched off without powering it; the

@@ -20,17 +20,18 @@ import Foundation
 /// guard checks every `checkInterval` and cuts the port again while the
 /// wake is dark.
 ///
-/// Warning: a cut belongs to one sleep cycle. Will-sleep drops the record
-/// of any earlier cut before cutting, and a full wake drops it once the
-/// port is back or the checks run out. A port recorded across cycles may
-/// meanwhile hold a charger or a USB 3-only device that no tree shows,
-/// and would be cut with it. A cut left off this way is powered again by
-/// macOS at the next wake.
+/// Warning: every cut, the dark-wake ones included, goes only to a port the
+/// mic is on the bus behind right now; the port recorded at a cut only aims
+/// reads and power-ons. Once the mic is off the bus, its port may hold a
+/// charger or a USB 3-only device that no tree shows, and cutting it from
+/// the record would cut that too. The price: a dark wake re-cuts only once
+/// the mic is back (about 0.6 s after macOS powers the port).
 public final class SleepGuard {
     public static let checkInterval: TimeInterval = 1
     /// How many checks of a full wake may try to bring the port back
-    /// before the guard ends the cycle, so a hub that never answers can't
-    /// keep the check running while the Mac is in use.
+    /// before the guard stops checking, so a hub that never answers can't
+    /// keep the check running while the Mac is in use. The restore stays
+    /// owed: the next disable or quit tries it again.
     public static let maxFullWakeChecks = 10
 
     /// Disabling restores the port if the guard had cut it, and from then
@@ -41,7 +42,7 @@ public final class SleepGuard {
             dispatchPrecondition(condition: .onQueue(.main))
             guard isEnabled != oldValue, !isEnabled else { return }
             stopChecking()
-            restorePower()
+            restoreIfOwed()
         }
     }
 
@@ -55,8 +56,8 @@ public final class SleepGuard {
     private let powerSource: SystemPowerSource
     private let scheduler: Scheduler
     private var isListening = false
-    /// Owed a restore in this cycle: cleared by a write that powered the
-    /// port again, or when the cycle ends.
+    /// Owed a restore: cleared once the cut port is powered again, by the
+    /// guard or by macOS.
     private var didCutPower = false
     private var check: ScheduledWork?
     private var fullWakeChecks = 0
@@ -86,7 +87,7 @@ public final class SleepGuard {
     /// app's objects are not deinitialized at termination.
     public func shutDown() {
         stopChecking()
-        restorePower()
+        restoreIfOwed()
         powerSource.close()
         isListening = false
     }
@@ -94,7 +95,7 @@ public final class SleepGuard {
     private func systemWillSleep() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard isEnabled, isListening else { return }
-        endCycle()
+        stopChecking()
         cutPower()
     }
 
@@ -108,35 +109,39 @@ public final class SleepGuard {
         }
     }
 
+    /// In a dark wake a cut succeeds only while the mic is on the bus, which
+    /// means its port is powered; otherwise it changes nothing.
     private func checkPower() {
         guard powerSource.isFullWake else {
             fullWakeChecks = 0
-            if port.isPowered == true {
-                cutPower()
-            }
+            cutPower()
             return
         }
         fullWakeChecks += 1
-        if restoreForFullWake() || fullWakeChecks >= Self.maxFullWakeChecks {
-            endCycle()
+        if restoreIfOwed() {
+            stopChecking()
+        } else if fullWakeChecks >= Self.maxFullWakeChecks {
+            stopChecking()
         }
     }
 
     /// `false` while the port the guard cut is still off: the hub refused
     /// the request or could not be read (a dock re-enumerating after wake,
-    /// or a Mac woken away from its dock).
-    private func restoreForFullWake() -> Bool {
+    /// or a Mac woken away from its dock). A port macOS already powered
+    /// again is settled without a write.
+    @discardableResult
+    private func restoreIfOwed() -> Bool {
+        guard didCutPower else { return true }
         switch port.isPowered {
-        case true?: return true
-        case false?: return (try? port.setPowered(true)) != nil
-        case nil: return !didCutPower
+        case true?:
+            port.forgetSwitchedOffPort()
+        case false?:
+            guard (try? port.setPowered(true)) != nil else { return false }
+        case nil:
+            return false
         }
-    }
-
-    private func endCycle() {
-        stopChecking()
-        port.forgetSwitchedOffPort()
         didCutPower = false
+        return true
     }
 
     private func cutPower() {
@@ -145,10 +150,6 @@ public final class SleepGuard {
         }
     }
 
-    private func restorePower() {
-        guard didCutPower, (try? port.setPowered(true)) != nil else { return }
-        didCutPower = false
-    }
 
     private func stopChecking() {
         check?.cancel()

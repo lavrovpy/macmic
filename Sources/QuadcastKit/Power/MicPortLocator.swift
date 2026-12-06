@@ -125,8 +125,8 @@ public enum MicPortSearch: Equatable, Sendable {
     /// after this search: `previous` itself, under the hub's current
     /// registry entry when the search stood in for it.
     ///
-    /// Warning: a search never forgets the port, only a power-on the hub
-    /// confirms does. Right after a cut the registry still lists the mic for
+    /// Warning: a search never forgets the port; only a power-on the hub
+    /// confirms or `forgetSwitchedOffPort()` does. Right after a cut the registry still lists the mic for
     /// a moment, so a `.found` then would drop the only way back to a port
     /// that is off.
     public func remembering(_ previous: MicPort?) -> MicPort? {

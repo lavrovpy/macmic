@@ -14,9 +14,9 @@ import IOKit
 /// IORegistry, lets `MicPortLocator` pick the port, and switches it with
 /// USB hub class requests sent through `MacMicUSBControlRequest`.
 ///
-/// Every call searches again, so the safety rule in `MicPortLocator` is
-/// re-checked against the current tree before each power request. Hardware
-/// only; exercised through `macmic-cli port`.
+/// Every cut searches again and goes only to a port `MicPortLocator` finds
+/// the mic behind, so the safety rule is checked against the current tree
+/// before each one. Hardware only; exercised through `macmic-cli port`.
 public final class IOKitMicPortPower: MicPortPower {
     /// Requests run on the main thread (will-sleep must finish the cut
     /// before the system is let go); a hub answers in milliseconds, and
@@ -55,11 +55,11 @@ public final class IOKitMicPortPower: MicPortPower {
         return Self.readPower(port)
     }
 
-    /// A cut goes only where the locator allows it now; a read or a
-    /// power-on goes to the port that was cut, which is the one owed power
+    /// A cut goes only to a port the mic is on the bus behind now; a read or
+    /// a power-on goes to the port that was cut, which is the one owed power
     /// even if the mic has since moved to another port.
     public func setPowered(_ powered: Bool) throws {
-        let target = powered ? recordedOrSearchedPort() : search().port
+        let target = powered ? recordedOrSearchedPort() : microphonePort()
         guard let port = target else { throw MicPortPowerError.notSwitchable }
         // Hub class requests to a port: SetPortFeature (3) / ClearPortFeature (1).
         let result = MacMicUSBControlRequest(
@@ -79,11 +79,20 @@ public final class IOKitMicPortPower: MicPortPower {
         remembered = nil
     }
 
+    private func microphonePort() -> MicPort? {
+        if case let .found(port) = search() {
+            return port
+        }
+        return nil
+    }
+
     /// The recorded port under its hub's current registry entry (`nil`
-    /// while that hub is gone), else the search's port.
+    /// while that hub is gone), else the search's port. Finding a hub again
+    /// needs no complete tree, so an unreadable device elsewhere doesn't
+    /// block a restore.
     private func recordedOrSearchedPort() -> MicPort? {
         guard let recorded = remembered else { return search().port }
-        guard let nodes = Self.readNodes(), let port = MicPortLocator.refreshed(recorded, in: nodes) else {
+        guard let port = MicPortLocator.refreshed(recorded, in: Self.readNodes(failClosed: false) ?? []) else {
             return nil
         }
         remembered = port
@@ -92,7 +101,7 @@ public final class IOKitMicPortPower: MicPortPower {
 
     /// Reads the tree and updates `remembered`.
     public func search() -> MicPortSearch {
-        guard var nodes = Self.readNodes() else { return .unavailable(.deviceTreeUnreadable) }
+        guard var nodes = Self.readNodes(failClosed: true) else { return .unavailable(.deviceTreeUnreadable) }
         let hubs = MicPortLocator.hubsAboveMicrophone(in: nodes)
         hubCharacteristics = hubCharacteristics.filter { hubs.contains($0.key) }
         for index in nodes.indices where hubs.contains(nodes[index].entryID) {
@@ -130,11 +139,12 @@ public final class IOKitMicPortPower: MicPortPower {
         return USBHubCharacteristics(descriptor: Array(descriptor.prefix(Int(transferred))))
     }
 
-    /// Every USB device on every bus, or `nil` when any of them can't be
-    /// read: a device left out of the tree could be the one below the port.
+    /// Every USB device on every bus. With `failClosed`, `nil` when any of
+    /// them can't be read: a device left out of the tree could be the one
+    /// below the port. Otherwise the devices that could be read.
     /// One without ids gets 0, which no catalogue entry matches, so it
     /// counts as a foreign device.
-    private static func readNodes() -> [USBDeviceNode]? {
+    private static func readNodes(failClosed: Bool) -> [USBDeviceNode]? {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(
             kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator
@@ -150,7 +160,10 @@ public final class IOKitMicPortPower: MicPortPower {
                   IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
                   let properties = unmanaged?.takeRetainedValue() as? [String: Any],
                   let locationID = (properties["locationID"] as? NSNumber)?.uint32Value
-            else { return nil }
+            else {
+                if failClosed { return nil }
+                continue
+            }
             func number(_ key: String) -> Int {
                 (properties[key] as? NSNumber)?.intValue ?? 0
             }
@@ -163,6 +176,6 @@ public final class IOKitMicPortPower: MicPortPower {
         }
         // A registry change during the walk invalidates the iterator and
         // ends it early; the list would then be missing devices.
-        return IOIteratorIsValid(iterator) != 0 ? nodes : nil
+        return IOIteratorIsValid(iterator) != 0 || !failClosed ? nodes : nil
     }
 }

@@ -59,16 +59,30 @@ import Testing
         #expect(fixture.scheduler.pendingCount == 0)
     }
 
-    @Test func willSleepDropsAnEarlierCycleBeforeCutting() {
-        // A cut port recorded in an earlier cycle is never cut from again.
+    @Test func willSleepCutsOnlyWhereTheMicIsOnTheBusAndKeepsAnOwedRestore() {
         let fixture = Fixture()
         fixture.power.simulateWillSleep()
-        #expect(fixture.port.forgets == 1)
 
+        // The mic is off the bus: a second will-sleep has nothing to cut.
         fixture.power.isFullWake = true
         fixture.power.simulateWillSleep()
+        #expect(fixture.port.writes == [false])
 
-        #expect(fixture.port.forgets == 2)
+        fixture.power.simulateFullWake()
+        fixture.tick()
+        #expect(fixture.port.writes == [false, true])
+    }
+
+    @Test func darkWakeCutsOnlyOnceTheMicIsBackOnTheBus() {
+        let fixture = Fixture()
+        fixture.power.simulateWillSleep()
+        fixture.power.simulateDarkWake()
+        fixture.tick(2)
+        #expect(fixture.port.writes == [false])
+
+        fixture.port.powered = true
+        fixture.tick()
+
         #expect(fixture.port.writes == [false, false])
     }
 
@@ -132,14 +146,13 @@ import Testing
         fixture.tick()
 
         #expect(fixture.port.writes == [false, true])
-        #expect(fixture.port.forgets == 2)
         #expect(fixture.scheduler.pendingCount == 0)
         let reads = fixture.port.reads
         fixture.tick(5)
         #expect(fixture.port.reads == reads)
     }
 
-    @Test func fullWakeWithThePortAlreadyPoweredEndsTheCycleWithoutWriting() {
+    @Test func fullWakeWithThePortAlreadyPoweredSettlesTheRestoreWithoutWriting() {
         let fixture = Fixture()
         fixture.power.simulateWillSleep()
 
@@ -148,8 +161,10 @@ import Testing
         fixture.tick()
 
         #expect(fixture.port.writes == [false])
-        #expect(fixture.port.forgets == 2)
+        #expect(fixture.port.forgets == 1)
         #expect(fixture.scheduler.pendingCount == 0)
+        fixture.sleepGuard?.isEnabled = false
+        #expect(fixture.port.writes == [false])
     }
 
     @Test func fullWakeWithoutACutLeavesAPoweredPortAlone() {
@@ -212,8 +227,7 @@ import Testing
         #expect(fixture.scheduler.pendingCount == 0)
     }
 
-    @Test func restoreGivesUpAfterTheFullWakeCheckLimitAndEndsTheCycle() {
-        // A Mac woken away from its dock: the cut port can't be reached.
+    @Test func restoreGivesUpCheckingAfterTheLimitButStaysOwed() {
         let fixture = Fixture()
         fixture.power.simulateWillSleep()
         fixture.power.simulateFullWake()
@@ -221,16 +235,14 @@ import Testing
 
         fixture.tick(SleepGuard.maxFullWakeChecks - 1)
         #expect(fixture.scheduler.pendingCount == 1)
-        #expect(fixture.port.forgets == 1)
         fixture.tick()
         #expect(fixture.scheduler.pendingCount == 0)
-        #expect(fixture.port.forgets == 2)
+        #expect(fixture.port.forgets == 0)
 
-        // Nothing is owed any more: macOS powers that port at the next wake.
+        // Turning the guard off, or quitting, tries again once the hub answers.
         fixture.port.persistentWriteError = nil
         fixture.sleepGuard?.isEnabled = false
-        fixture.release()
-        #expect(fixture.port.writes == [false])
+        #expect(fixture.port.writes == [false, true])
     }
 
     @Test func aRestoreRefusedOnDisableStaysOwedWithinTheCycle() {
